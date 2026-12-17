@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Control room</title>
-<meta name="claude:search" content="Phone-first project control room: start a project, answer the interviewer's questions, see projects in progress and completed, with an advanced view for jobs and routes.">
+<meta name="claude:search" content="Phone-first project control room (Phase 1B): start a project, answer one question at a time with drafts saved, see what is happening in plain English, and take the one safe next step.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
 <style>
 /* Same look and sign-in as index.html and broker.html. */
 :root{
@@ -60,6 +60,17 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 .banner{background:var(--stop-soft);color:var(--stop);border-radius:10px;padding:10px 12px}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(140%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;max-width:calc(100vw - 32px)}
 .toast.show{transform:translateX(-50%);opacity:1}
+.next{background:var(--soft);border-radius:10px;padding:10px 12px}
+.next b{display:block;font-size:13px;color:var(--muted);font-weight:600}
+.mac{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.mac div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+.mac b{display:block;font:600 18px/1.2 var(--display)}
+.dots{display:flex;gap:6px}.dots i{width:10px;height:10px;border-radius:99px;background:var(--line)}.dots i.on{background:var(--accent)}.dots i.done{background:var(--go)}
+.choice{display:grid;gap:6px}.choice .btn{justify-content:flex-start;text-align:left}
+.choice .btn[aria-pressed=true]{border-color:var(--accent);background:var(--soft);font-weight:600}
+.saved{font-size:13px;color:var(--muted);min-height:18px}
+.qtitle{font:600 20px/1.3 var(--display);margin:0}
+.why{margin:0}.mac{font:inherit;color:inherit;text-align:left;cursor:pointer;border:0;background:none;padding:0}
+.review li{border-top:1px solid var(--line);padding:8px 0}
 @media (max-width:380px){.home{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -82,15 +93,14 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
       <h1 id="title">Control room</h1>
       <button class="btn" id="signout">Sign out</button>
     </header>
-    <p id="demoNote" class="small" hidden>Preview with sample data. Nothing here reaches the hub.</p>
+    <p id="demoNote" class="small" hidden>Preview with sample data. Nothing here is saved.</p>
     <div id="banner" class="banner" role="alert" hidden></div>
     <p id="fresh" class="small" aria-live="polite"></p>
     <div id="view"></div>
     <details id="advanced">
       <summary>Advanced view</summary>
       <div class="stack small">
-        <p>Jobs, routes, runner stages, timelines and evidence are on the broker page.</p>
-        <p><a class="btn" href="broker.html">Open the broker page</a> <a class="btn" href="index.html">Open decisions and agents</a></p>
+        <p>Technical detail for checking the system. Everything you need day to day is above.</p>
         <div id="advancedDetail"></div>
       </div>
     </details>
@@ -105,56 +115,62 @@ const add = (p, ...k) => { k.forEach(c => c != null && p.append(c)); return p; }
 const btn = (label, cls, fn) => { const b = el("button", "btn" + (cls ? " " + cls : ""), label); b.type = "button"; if (fn) b.onclick = fn; return b; };
 const sb = !DEMO && window.supabase ? supabase.createClient(H.url, H.key, { auth: { persistSession: true, detectSessionInUrl: true, flowType: "implicit" } }) : null;
 
-let D = null, gen = 0, active = false, channel = null, live = false, refreshTimer = null, refreshEvery = 0, soonTimer = null, fetchedAt = null;
-const drafts = {};          // answers being typed, kept across refreshes, cleared on sign-out
+let D = null, S = null, DEC = null, JOBS = null, gen = 0, active = false, channel = null, live = false, refreshTimer = null, refreshEvery = 0, soonTimer = null, fetchedAt = null;
+const drafts = {};          // answers being typed, kept across refreshes, cleared on sign-out; also saved to the hub (U3)
+const flow = {};            // which question each turn is on
 const confirmStop = {};
-const STATE = { interviewing: ["Interviewer working", "wait"], awaiting_owner: ["Needs you", "wait"],
-  ready_for_research: ["Discovery done, awaiting research", "good"], stopped: ["Stopped", "bad"] };
-const STAGE = { preflight: "checking Codex sign-in", codex_review: "Codex is thinking", checks: "checking the questions", reporting: "sending to the hub" };
+const saveTimers = {};
+const STAGE = { preflight: "checking it can run safely", codex_review: "the interviewer is thinking", checks: "checking the questions", reporting: "sending you the questions" };
 const KIND = { fact: "Fact", decision: "Decision", answer: "Earlier answer", file: "Document" };
 
-function schedule() {                     /* the only owner of the refresh timer */
+function schedule() {
   const want = !active || DEMO ? 0 : live ? 300000 : 60000;
   if (want === refreshEvery) return;
   clearInterval(refreshTimer); refreshTimer = null; refreshEvery = want;
   if (want) refreshTimer = setInterval(() => { if (!document.hidden) load(); }, want);
 }
-function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
+function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 4000); }
 function banner(t) { $("#banner").hidden = !t; $("#banner").textContent = t || ""; }
 const ago = t => { const s = Math.max(0, (Date.now() - Date.parse(t)) / 1000); return s < 45 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago"; };
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 
 async function rpc(fn, args) {
   if (DEMO) return DEMO.rpc(fn, args || {});
   const { data, error } = await sb.rpc(fn, args || {});
   if (error) {
     const m = error.message || "";
-    throw Object.assign(new Error(m), { owner: /owner only/.test(m), auth: /JWT|jwt|not authenticated|PGRST30[0-3]/.test(m) || error.status === 401 });
+    throw Object.assign(new Error(m), { owner: /owner only/.test(m), auth: /JWT|jwt|not authenticated|PGRST30[0-3]/.test(m) || error.status === 401,
+      missing: /Could not find the function|PGRST202|does not exist/.test(m) });
   }
   return data;
 }
 async function load() {
   const g = gen;
   try {
-    const snap = await rpc("control_room_projects");
+    const soft = fn => rpc(fn).catch(e => { if (e.owner || e.auth) throw e; return null; });   // older hubs: feature hidden, page still works
+    const [snap, st, dec, js] = await Promise.all([rpc("control_room_projects"), soft("control_room_status"), soft("control_room_decisions"), soft("control_room_snapshot")]);
     if (g !== gen) return;
-    D = snap; fetchedAt = Date.now(); banner(""); render();
+    D = snap; S = st; DEC = Array.isArray(dec) ? dec : null; JOBS = js && Array.isArray(js.jobs) ? js.jobs : null; fetchedAt = Date.now(); banner(""); mergeServerDrafts(); render();
   } catch (e) {
     if (g !== gen) return;
     if (e.owner) return authFail("This email isn't the owner of this network, so you've been signed out and the page was cleared.");
     if (e.auth) return authFail("Your sign-in has expired, so the page was cleared. Sign in again to continue.");
-    banner("Couldn't reach the hub just now (" + e.message + "). The page keeps trying every minute.");
+    banner("Couldn't reach the control room just now. The page keeps trying every minute; nothing you typed is lost.");
   }
 }
 const soon = () => { clearTimeout(soonTimer); soonTimer = setTimeout(load, 350); };
 async function act(fn, args, done) {
   try { const r = await rpc(fn, args); if (done) toast(done); await load(); return r; }
-  catch (e) { if (e.owner || e.auth) return authFail("Signed out: " + e.message); toast("Not done: " + e.message); return null; }
+  catch (e) { if (e.owner || e.auth) return authFail("Signed out: " + e.message); toast("Not done: " + plainError(e.message)); return null; }
 }
+const plainError = m => /no interview turns left/.test(m) ? "your Mac has no interview rounds left, so nothing was started."
+  : /one at a time/.test(m) ? "another job is already waiting or running; one at a time." : m;
 
 /* ---------- clearing owner data ---------- */
 function wipe(message) {
-  gen++; D = null; fetchedAt = null; active = false; schedule(); clearTimeout(soonTimer);
-  Object.keys(drafts).forEach(k => delete drafts[k]); Object.keys(confirmStop).forEach(k => delete confirmStop[k]);
+  gen++; D = null; S = null; DEC = null; JOBS = null; fetchedAt = null; active = false; schedule(); clearTimeout(soonTimer);
+  [drafts, flow, confirmStop].forEach(o => Object.keys(o).forEach(k => delete o[k]));
+  Object.values(saveTimers).forEach(clearTimeout); try { sessionStorage.removeItem("np"); } catch {}
   if (channel && sb) sb.removeChannel(channel); channel = null; live = false;
   $("#view").replaceChildren(); $("#advancedDetail").replaceChildren(); $("#fresh").textContent = ""; banner("");
   $("#toast").classList.remove("show"); $("#toast").textContent = ""; $("#advanced").open = false;
@@ -174,62 +190,181 @@ async function goLive() {
     .subscribe(st => { if (g !== gen) return; live = st === "SUBSCRIBED"; schedule(); if (live) soon(); });
 }
 
-/* ---------- derived lists ---------- */
+/* ---------- plain-English state ---------- */
 const P = () => (D && D.projects) || [];
-const needsMe = p => p.state === "awaiting_owner" || (p.turn && p.turn.state === "requested" && ["local_uncertain", "local_failed"].includes(p.turn.job_state));
-const inProgress = p => p.state === "interviewing" || p.state === "awaiting_owner" || p.state === "ready_for_research";
-const completed = p => p.state === "stopped";       // nothing is delivered yet in Phase 1; research comes next
+const statusOf = p => ((S && S.projects) || []).find(x => x.uid === p.uid) || {};
+const turnsLeft = () => (S && Number.isInteger(S.turns_left)) ? S.turns_left : 0;     // unknown counts as none: never offer a round no helper can run
+const decisions = () => DEC || [];
+/* other work waiting for you: jobs to approve, and failed jobs to look at (from the job log) */
+const approvals = () => (JOBS || []).filter(j => j.state === "local_pending_approval");
+const toCheck = () => (JOBS || []).filter(j => (j.explain || {}).tone === "attention");
+const clock = t => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const when = t => clock(t) + " (" + ago(t) + ")";
+const mac = () => { const m = S && S.mac; if (!m) return null;     // a stale page never claims the Mac is available
+  return Object.assign({}, m, { online: !!m.online && !!m.last_seen_at && Date.now() - Date.parse(m.last_seen_at) < 3 * 60000 }); };
+function situation(p) {
+  const s = statusOf(p).situation; if (s) return s;
+  const t = p.turn || {};                                                              // fallback when the hub has no status function yet
+  if (p.state === "stopped") return "stopped"; if (p.state === "ready_for_research") return "ready";
+  if (t.state === "waiting_owner") return "waiting_for_you"; if (t.state === "refused") return "turn_refused";
+  if (t.state === "requested") return ["local_uncertain", "local_failed"].includes(t.job_state) ? "contact_lost" : t.job_state === "local_claimed" ? "mac_working" : "queued";
+  return turnsLeft() ? "paused" : "out_of_turns";
+}
+const NEEDS = ["waiting_for_you", "contact_lost", "turn_refused", "reading_needed"];
+const needsMe = p => NEEDS.includes(situation(p));
+const GROUP = { waiting_for_you: "need", contact_lost: "need", turn_refused: "need", reading_needed: "need",
+  mac_working: "working", queued: "working", mac_unavailable: "working", paused: "paused", out_of_turns: "paused", ready: "ready", stopped: "stopped" };
+const inProgress = p => situation(p) !== "stopped";        // correction 6: waiting for research stays in progress
+const completed = p => situation(p) === "stopped";         // nothing is delivered until research and build exist
+const PILL = { waiting_for_you: ["Needs you", "wait"], reading_needed: ["Needs you", "wait"], mac_working: ["Working", ""], queued: ["Waiting for your Mac", ""],
+  mac_unavailable: ["Mac unavailable", "bad"], contact_lost: ["Needs you", "bad"], turn_refused: ["Needs you", "bad"], out_of_turns: ["Paused: no rounds left", "wait"],
+  paused: ["Paused", ""], ready: ["Discovery done, waiting for research", "good"], stopped: ["Stopped", "bad"] };
+function explain(p) {
+  const t = p.turn || {}, st = statusOf(p), m = mac(), n = ((t.payload || {}).questions || []).length, sit = situation(p);
+  const seen = m && m.last_seen_at ? " (last heard from " + when(m.last_seen_at) + ")" : "";
+  switch (sit) {
+    case "waiting_for_you": return (t.payload || {}).done
+      ? ["The interviewer has no more important questions.", "Finish discovery, or ask for more questions if you want them."]
+      : ["The interviewer has " + plural(n, "question") + " for you (round " + t.no + ").", "Answer them one at a time. Each answer saves as you go, on any device."];
+    case "reading_needed": return ["Round " + t.no + " is ready, but needs a usage reading first.", "Check your ChatGPT plan usage and enter the number. This keeps you inside your plan."];
+    case "mac_working": {
+      const typ = S && S.typical_turn_seconds, started = st.turn_started_at;
+      let eta = typ ? " A round usually takes about " + Math.max(1, Math.round(typ / 60)) + " min." : "";
+      if (typ && started) { const left = typ - (Date.now() - Date.parse(started)) / 1000; eta = left > 30 ? " About " + Math.max(1, Math.round(left / 60)) + " min left." : " Should be done any moment."; }
+      return ["Your Mac is working on round " + t.no + ": " + (STAGE[t.stage || st.turn_stage] || "starting") + "." + eta, "Nothing to do. The questions will appear in Needs My Attention."];
+    }
+    case "mac_unavailable": return ["Your Mac stopped reporting in during round " + t.no + seen + ".",
+      "Wake your Mac or check it is online. The round carries on or closes by itself when the Mac is back; it is never run twice."];
+    case "queued": return ["Round " + t.no + " is waiting for your Mac" + (m && m.online ? "." : ", which is unavailable" + seen + "."),
+      m && m.online ? "Nothing to do; it starts shortly." : "Wake your Mac or check it is online; the round starts by itself."];
+    case "contact_lost": return ["Your Mac lost contact during round " + t.no + ", so the control room stopped waiting. Nothing was run again.",
+      "If your Mac kept an unsent answer, it is sent when it is back. You can stop here" + (turnsLeft() ? " or ask again (uses one round)." : ".")];
+    case "turn_refused": return ["Round " + t.no + " didn't produce usable questions: " + (t.refused || st.turn_error || "a check failed") + ".",
+      "Nothing is retried by itself. " + (turnsLeft() ? "You can ask again (uses one round) or stop." : "No rounds are left, so the interview is paused.")];
+    case "out_of_turns": return ["Paused: your Mac has used all its interview rounds (" + ((m && m.used) || 0) + " of " + ((m && m.allowance) || 0) + "). Your answers are saved.",
+      "More rounds need your approval. Nothing will run until then."];
+    case "paused": return ["Paused by you after round " + (t.no || p.turns) + ".", "Continue the interview (" + plural(turnsLeft(), "round") + " left) or finish discovery."];
+    case "ready": return ["Discovery is finished. " + plural((p.counts || {}).open || 0, "question") + " still open stay visible.", "Research is the next phase; it isn't built yet."];
+    case "stopped": return ["You stopped this project" + (p.stop_reason ? ": " + p.stop_reason : "") + ".", "Nothing else will run for it."];
+  }
+  return ["", ""];
+}
+/* the one recommended next action, clickable everywhere it is shown */
+function nextBox(text, action) {
+  const b = add(el("div", "next"), el("b", null, "What happens next"), el("span", null, text));
+  if (action) b.append(add(el("div", "row"), btn(action[0], "primary", action[1])));
+  return b;
+}
+function recommended() {
+  const mb = mac();
+  if (mb && mb.blocked_reason && !(S && S.helper_paused)) return ["Your Mac has stopped running rounds: " + mb.blocked_reason + ".", ["Check and continue", () => go("mac")]];
+  if (S && S.reading_needed) return ["A round is waiting for your usage reading.", ["Enter the usage reading", () => go("attention")]];
+  const first = P().find(needsMe);
+  if (first) return [explain(first)[0], [situation(first) === "waiting_for_you" ? "Answer the questions" : "See what to do", () => go("p/" + first.uid)]];
+  if (decisions().length) return [plural(decisions().length, "decision") + " from your agents waiting.", ["Answer the decisions", () => go("attention")]];
+  if (approvals().length) return [plural(approvals().length, "job") + " waiting for your approval.", ["Review and approve", () => go("attention")]];
+  const busy = P().find(p => GROUP[situation(p)] === "working");
+  if (busy) return ["Nothing needs you. " + explain(busy)[0], ["See progress", () => go("p/" + busy.uid)]];
+  const paused = P().find(p => GROUP[situation(p)] === "paused");
+  if (paused) return [explain(paused)[0], ["Open the paused project", () => go("p/" + paused.uid)]];
+  return ["Nothing is running.", turnsLeft() ? ["Start a new project", () => go("new")] : null];
+}
 
 /* ---------- routing ---------- */
-function go(h) { location.hash = h; }
+function go(h) { if (location.hash.slice(1) === h) { render(); return; } location.hash = h; }
 window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
 function render() {
   if (!D) return;
-  $("#fresh").textContent = "Updated " + ago(new Date(fetchedAt).toISOString()) + (DEMO ? "" : live ? " · live" : " · checking every minute") +
-    (D.synthetic_only ? " · test mode: synthetic projects only" : "");
+  $("#fresh").textContent = freshText();
   const h = location.hash.slice(1), v = $("#view");
   $("#back").hidden = !h;
   const [page, arg] = h.split("/");
-  const draw = { new: viewNew, attention: viewAttention, progress: () => viewList("progress"), done: () => viewList("done"), p: () => viewProject(arg) }[page] || viewHome;
-  if (page === "new" && v.dataset.page === "new") return;        // never wipe a form being filled in
+  const draw = { new: viewNew, attention: viewAttention, progress: () => viewList("progress"), done: () => viewList("done"), mac: viewMac, p: () => viewProject(arg) }[page] || viewHome;
+  if (page === "new" && v.dataset.page === "new") return;
   const typing = document.activeElement && v.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName);
-  if (typing && v.dataset.page === (page || "home")) { v.dataset.stale = "1"; return; }   // redraw after you leave the field
-  v.dataset.stale = "";
-  v.dataset.page = page || "home";
+  if (typing && v.dataset.page === (page || "home")) { v.dataset.stale = "1"; return; }
+  v.dataset.stale = ""; v.dataset.page = page || "home";
   v.replaceChildren(draw());
   renderAdvanced(page === "p" ? P().find(x => x.uid === arg) : null);
 }
+const freshText = () => "Updated " + ago(new Date(fetchedAt).toISOString()) + (DEMO ? "" : live ? " · live" : " · checking every minute") + (D && D.synthetic_only ? " · test mode: made-up projects only" : "");
 $("#back").onclick = () => go("");
 $("#view").addEventListener("focusout", () => setTimeout(() => { const v = $("#view");
   if (v.dataset.stale && !(document.activeElement && v.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName))) render(); }, 0));
 
+function usageText(u) { return u && u.codex_pct != null ? u.codex_pct + "% at " + clock(u.at) + (u.kind ? ", " + u.kind + " a round" : "") : "no reading yet"; }
+function macPanel() {
+  const m = mac(), u = S && S.usage;
+  const box = el("button", "mac"); box.type = "button"; box.onclick = () => go("mac"); box.setAttribute("aria-label", "Your Mac and usage: open details");
+  box.append(add(el("div"), el("span", "small", "Your Mac"), el("b", null, S && S.helper_paused ? "Paused by you" : m && m.blocked_reason ? "Stopped for safety" : m && m.online ? "Available" : "Unavailable"),
+    el("span", "small", m && m.last_seen_at ? "heard from " + when(m.last_seen_at) : "not heard from yet")));
+  box.append(add(el("div"), el("span", "small", "Interview rounds left"), el("b", null, S ? String(turnsLeft()) : "unknown"),
+    el("span", "small", m ? (m.used || 0) + " of " + (m.allowance || 0) + " used" : "")));
+  box.append(add(el("div"), el("span", "small", "ChatGPT plan usage"), el("b", null, u && u.codex_pct != null ? u.codex_pct + "%" : "–"),
+    el("span", "small", u && u.codex_pct != null ? "read at " + clock(u.at) + " · stops at " + (S.stop_pct || 95) + "%" : "no reading yet")));
+  return box;
+}
 function viewHome() {
   $("#title").textContent = "Control room";
-  const need = P().filter(needsMe).length + ((D.other_questions_waiting || 0) > 0 ? 1 : 0);
+  const need = P().filter(needsMe).length + decisions().length + approvals().length + toCheck().length + (S && S.reading_needed && !P().some(p => situation(p) === "reading_needed") ? 1 : 0)
+    + (!DEC && (D.other_questions_waiting || 0) > 0 ? 1 : 0);
   const tile = (h, label, n, sub, hot) => { const b = el("button", "tile" + (hot ? " hot" : "")); b.type = "button"; b.onclick = () => go(h);
     return add(b, el("b", null, label), n == null ? null : el("span", "n", String(n)), el("span", "small", sub)); };
-  return add(el("div", "home"),
-    tile("new", "New Project", null, "Describe an idea; the interviewer takes it from there."),
-    tile("attention", "Needs My Attention", need, need ? "Questions and decisions waiting." : "Nothing waiting.", need > 0),
-    tile("progress", "Projects in Progress", P().filter(inProgress).length, "Where each one is now."),
-    tile("done", "Completed Projects", P().filter(completed).length, "Delivered, or stopped by you."));
+  const [text, action] = recommended();
+  return add(el("div", "stack"), nextBox(text, action), add(el("div", "home"),
+    tile("new", "New Project", null, turnsLeft() ? "Describe an idea; the interviewer asks one question at a time." : "Needs interview rounds first; see your Mac below.", false),
+    tile("attention", "Needs My Attention", need, need ? "Questions, readings or decisions waiting." : "Nothing waiting.", need > 0),
+    tile("progress", "Projects in Progress", P().filter(inProgress).length, "Working, paused, or waiting for research."),
+    tile("done", "Completed Projects", P().filter(completed).length, "Delivered projects, and ones you stopped.")), macPanel());
+}
+
+/* ---------- your Mac and usage ---------- */
+function viewMac() {
+  $("#title").textContent = "Your Mac and usage";
+  const m = mac(), box = el("div", "stack");
+  const paused = S && S.helper_paused;
+  if (m && m.blocked_reason && !paused) box.append(nextBox("Your Mac stopped running rounds " + when(m.blocked_at) + ": " + m.blocked_reason +
+    ". If you have dealt with it (for example usage is lower now), let it continue. Nothing already finished is run again.",
+    ["Let it continue", () => act("control_room_helper", { p_action: "resume" }, "Your Mac will run approved rounds again.")]));
+  else box.append(nextBox(paused ? "Your Mac is paused: nothing new starts until you resume it." + (m && m.blocked_reason ? " Resuming also clears its safety stop: " + m.blocked_reason + "." : "")
+    : m && m.online ? "Your Mac is available and runs approved rounds by itself." : "Your Mac is unavailable" + (m && m.last_seen_at ? " (last heard from " + when(m.last_seen_at) + ")" : "") + ". Wake it or check it is online.",
+    S && "helper_paused" in S ? [paused ? "Resume your Mac" : "Pause your Mac", () => act("control_room_helper", { p_action: paused ? "resume" : "pause" }, paused ? "Resumed." : "Paused. Nothing new will start.")] : null));
+  box.append(macPanel());
+  if (S && "helper_paused" in S) box.append(add(el("div", "row"),
+    btn("Restart your Mac helper", null, () => act("control_room_helper", { p_action: "restart" }, "Restarting: your Mac reports back within about a minute.")),
+    null));
+  const rs = (S && S.readings) || [];
+  box.append(add(el("div", "card"), el("h2", null, "Usage readings"),
+    el("p", "small", "You enter one before and one after every round. A round never starts at " + ((S && S.stop_pct) || 95) + "% or more, or with a reading over 15 minutes old."),
+    rs.length ? add(el("ul", "reg"), ...rs.map(r => el("li", null, r.codex_pct + "% · " + r.kind + " a round · " + new Date(r.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))
+      : el("p", "small", "No readings recorded here yet. Latest from a round's report: " + usageText(S && S.usage) + ".")));
+  const acts = (S && S.actions) || [];
+  const LBL = { helper_pause: "Paused", helper_resume: "Resumed", helper_restart: "Restarted", usage_reading: "Usage reading", decision_answer: "Decision answered", rollback_05: "Rolled back" };
+  if (acts.length) box.append(add(el("details", "card"), el("summary", null, "What you changed recently (" + acts.length + ")"),
+    add(el("ul", "reg small"), ...acts.map(a => el("li", null, (LBL[a.action] || a.action) + " · " + new Date(a.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + (a.detail ? " · " + a.detail : ""))))));
+  box.append(add(el("details", "card"), el("summary", null, "Removing the helper from your Mac"),
+    el("p", "small", "Pausing is enough to stop all work. To remove the helper completely, open the helper folder inside AI › broker-lab on your Mac and double-click \u201cUninstall Mac Helper\u201d. It needs no password, and nothing already reported is lost.")));
+  return box;
 }
 
 /* ---------- New Project ---------- */
 function viewNew() {
   $("#title").textContent = "New Project";
-  const chosen = new Map();
-  const f = el("form", "card");
+  const chosen = new Map(), f = el("form", "card");
   const ti = el("input"); ti.type = "text"; ti.id = "npTitle"; ti.maxLength = 120; ti.required = true;
   const idea = el("textarea"); idea.id = "npIdea"; idea.maxLength = 4000; idea.required = true; idea.placeholder = "What do you want, who is it for, and why now? Rough is fine.";
+  const kept = (() => { try { return JSON.parse(sessionStorage.getItem("np") || "{}"); } catch { return {}; } })();
+  ti.value = kept.t || ""; idea.value = kept.i || "";
+  const keep = () => { try { sessionStorage.setItem("np", JSON.stringify({ t: ti.value, i: idea.value })); } catch {} };
+  ti.oninput = idea.oninput = keep;
   const lt = el("label", null, "Name"); lt.htmlFor = "npTitle";
   const li = el("label", null, "Your idea"); li.htmlFor = "npIdea";
-  const search = el("input"); search.type = "text"; search.id = "npSearch"; search.placeholder = "Search facts, decisions, earlier answers, documents";
+  const search = el("input"); search.type = "text"; search.id = "npSearch"; search.placeholder = "Search your notes, decisions and earlier answers";
   const ls = el("label", null, "Background the interviewer may read (optional)"); ls.htmlFor = "npSearch";
   const results = el("div", "res"); results.hidden = true;
   const picked = el("ul", "reg small");
   const drawPicked = () => { picked.replaceChildren(...[...chosen.values()].map(c => add(el("li"), el("span", null, KIND[c.kind] + ": " + c.label)))); };
-  const why = el("p", "small", "Only what you tick here is shared with the interviewer, read-only. Nothing else from the hub is included, and anything that looks like a password or key is never offered.");
+  const why = el("p", "small", "Only what you tick here is shared with the interviewer, read-only. Anything that looks like a password is never offered.");
   let st;
   search.oninput = () => { clearTimeout(st); const v = search.value.trim(); if (v.length < 2) { results.hidden = true; return; }
     st = setTimeout(async () => {
@@ -240,174 +375,316 @@ function viewNew() {
           results.append(add(el("label"), cb, add(el("span"), el("b", null, KIND[k] + " · "), document.createTextNode(c.label), el("span", "small", " (" + (c.group || "") + ")")))); }
         if (!n) results.append(el("p", "small", "Nothing matches."));
         results.hidden = false; } catch (e) { toast("Search failed: " + e.message); } }, 300); };
-  const testMode = D && D.synthetic_only;
-  if (testMode) { ls.hidden = true; search.hidden = true; why.textContent = "Test mode: synthetic projects only. No background from the hub is shared, so use made-up details."; }
+  if (D && D.synthetic_only) { ls.hidden = true; search.hidden = true; why.textContent = "Test mode: made-up projects only. Nothing from your notes is shared, so use made-up details."; }
   const go1 = btn("Start the interview", "primary"); go1.type = "submit";
   const msg = el("p", "small"); msg.setAttribute("role", "status");
-  f.onsubmit = async e => { e.preventDefault(); go1.disabled = true; msg.textContent = "Creating…";
+  const none = !turnsLeft();
+  const next = nextBox(none ? "Your Mac has no interview rounds left, so a new interview can't start yet. Your text stays here while you wait."
+    : "Fill in the name and idea, then start. The interviewer's questions arrive in Needs My Attention. One round is used.");
+  go1.disabled = none;
+  f.onsubmit = async e => { e.preventDefault(); if (!turnsLeft()) return; go1.disabled = true; msg.textContent = "Starting…";
     try { const uid = await rpc("control_room_new_project", { p_title: ti.value, p_idea: idea.value,
         p_context: [...chosen.values()].map(c => ({ kind: c.kind, ref: c.ref })) });
-      msg.textContent = ""; $("#view").dataset.page = ""; toast("Started. The interviewer's first questions will appear in Needs My Attention.");
+      try { sessionStorage.removeItem("np"); } catch {}
+      msg.textContent = ""; $("#view").dataset.page = ""; toast("Started. The first questions will appear in Needs My Attention.");
       await load(); go("p/" + uid); }
-    catch (err) { msg.textContent = "Not created: " + err.message; go1.disabled = false; } };
-  return add(f, lt, ti, li, idea, ls, search, why, results, picked, go1, msg);
+    catch (err) { msg.textContent = "Not started: " + plainError(err.message) + " Your text is kept."; go1.disabled = !turnsLeft(); } };
+  return add(f, next, lt, ti, li, idea, ls, search, why, results, picked, go1, msg);
 }
 
 /* ---------- Needs My Attention ---------- */
+function readingCard() {
+  const r = S && S.reading_needed; if (!r) return null;
+  const p = P().find(x => x.uid === r.project);
+  const c = el("section", "card");
+  const inp = el("input"); inp.type = "number"; inp.min = 0; inp.max = 100; inp.inputMode = "numeric"; inp.id = "usagePct";
+  const lab = el("label", null, "ChatGPT plan usage now, in %"); lab.htmlFor = "usagePct";
+  const cb = el("input"); cb.type = "checkbox"; cb.id = "creditsOff";
+  const lc = add(el("label", "row"), cb, document.createTextNode(" Paid credits and automatic top-ups are off"));
+  const msg = el("p", "small"); msg.setAttribute("role", "status");
+  const save = btn("Save reading", "primary", async () => {
+    const n = Number(inp.value);
+    if (inp.value === "" || !Number.isInteger(n) || n < 0 || n > 100) { msg.textContent = "Type the whole number shown, 0 to 100."; return; }
+    if (!cb.checked) { msg.textContent = "Nothing can run until paid credits and top-ups are off. Turn them off, then tick the box."; return; }
+    const res = await act("control_room_usage_reading", { p_job: r.job, p_kind: r.kind, p_pct: n, p_credits_off: true },
+      n >= 95 ? "Saved. At " + n + "% nothing more runs, to keep you inside your plan." : r.kind === "before" ? "Saved. The round starts on your Mac shortly." : "Saved. The questions arrive shortly.");
+    if (res === null) msg.textContent = "Not saved; see the message at the bottom of the screen.";
+  });
+  return add(c, add(el("div", "row"), el("h3", null, p ? p.title : "Interview"), el("span", "pill wait", "Round " + r.turn)),
+    el("p", null, r.at_stop ? "Your last reading was at the stop level, so round " + r.turn + " is waiting. When your plan has reset, enter a new reading."
+      : r.kind === "before" ? "Before round " + r.turn + " starts, check how much of your ChatGPT plan is used." : "Round " + r.turn + " has finished on your Mac. Check your ChatGPT plan usage again."),
+    el("p", "small", "Open ChatGPT's usage page (the Codex usage section) and type the percentage it shows. This stops rounds before your plan runs out."),
+    lab, inp, lc, add(el("div", "row"), save), msg);
+}
+function decisionCard(d) {
+  const c = el("section", "card");
+  let pick = null;
+  c.append(add(el("div", "row"), el("h3", null, d.question), el("span", "pill", d.project || "Decision")));
+  if (d.why) c.append(el("p", "small", "Why it matters: " + d.why));
+  const choice = el("div", "choice");
+  (d.options || []).forEach(o => { const label = typeof o === "string" ? o : o.label;
+    const b = add(btn(""), add(el("span", "stack"), el("b", null, label), o.detail ? el("span", "small", o.detail) : null));
+    b.onclick = () => { pick = label; choice.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); };
+    choice.append(b); });
+  c.append(choice);
+  let ta = null;
+  if (d.allow_text) { ta = el("textarea"); ta.maxLength = 600; ta.placeholder = "Or write your own answer"; ta.setAttribute("aria-label", "Your own answer to: " + d.question); c.append(ta); }
+  const msg = el("p", "small"); msg.setAttribute("role", "status");
+  c.append(add(el("div", "row"), btn("Send my answer", "primary", async () => {
+    const ans = (ta && ta.value.trim()) || pick;
+    if (!ans) { msg.textContent = "Choose an option" + (d.allow_text ? " or write an answer" : "") + " first."; return; }
+    const r = await rpc("control_room_answer_decision", { p_code: d.code, p_answer: ans }).catch(e => { msg.textContent = "Not sent: " + e.message; return null; });
+    if (r) { toast("Sent. The agent that asked is told straight away."); await load(); }
+  })), msg);
+  return c;
+}
 function viewAttention() {
   $("#title").textContent = "Needs My Attention";
-  const box = el("div", "stack");
-  const list = P().filter(needsMe);
-  list.forEach(p => box.append(turnCard(p)));
-  if (D.other_questions_waiting) box.append(add(el("div", "card"), el("h3", null, D.other_questions_waiting + " other decision" + (D.other_questions_waiting > 1 ? "s" : "") + " from your agents"),
-    add(el("p"), el("a", "btn", "Answer them on the decisions page"))));
-  box.querySelectorAll("a.btn").forEach(a => { if (!a.href) a.href = "index.html"; });
-  if (!box.children.length) box.append(el("p", "empty", "Nothing needs you right now."));
+  const box = el("div", "stack"), list = P().filter(needsMe);
+  const rc = readingCard(); if (rc) box.append(rc);
+  list.filter(p => situation(p) !== "reading_needed").forEach(p => box.append(turnCard(p)));
+  decisions().forEach(d => box.append(decisionCard(d)));
+  approvals().forEach(j => box.append(add(el("section", "card"), add(el("div", "row"), el("h3", null, j.title || "Job"), el("span", "pill wait", "Approval")),
+    el("p", null, (j.explain || {}).headline || "Waiting for your approval."),
+    el("p", "small", "Approving lets it run once on your Mac; nothing else changes. Rejecting cancels it."),
+    add(el("div", "row"), btn("Approve", "primary", () => act("control_room_action", { p_action: "approve", p_job: j.uid }, "Approved.")),
+      btn("Reject", null, () => act("control_room_action", { p_action: "reject", p_job: j.uid }, "Rejected; it will not run."))))));
+  toCheck().forEach(j => box.append(add(el("section", "card"), add(el("div", "row"), el("h3", null, j.title || "Job"), el("span", "pill bad", "Check")),
+    el("p", null, (j.explain || {}).headline || "Something needs a look."), el("p", "small", (j.explain || {}).next || ""),
+    add(el("div", "row"), btn("I've looked at it", null, () => act("control_room_action", { p_action: "mark_reviewed", p_job: j.uid }, "Marked as checked."))))));
+  if (!DEC && D.other_questions_waiting) { const a = el("a", "btn", "Answer them on the decisions page"); a.href = "index.html";
+    box.append(add(el("div", "card"), el("h3", null, plural(D.other_questions_waiting, "other decision") + " from your agents"), add(el("p"), a))); }
+  if (!box.children.length) { const [t, a] = recommended(); box.append(el("p", "empty", "Nothing needs you right now."), nextBox(t, a)); }
   return box;
 }
+
+/* consolidation (U5): earlier challenges and ideas collapse into "still standing" */
+const words = s => new Set(String(s || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(w => w.length > 3));
+const similar = (a, b) => { const A = words(a), B = words(b); if (!A.size || !B.size) return 0; let n = 0; A.forEach(w => B.has(w) && n++); return n / Math.min(A.size, B.size); };
+function consolidate(p, pl) {
+  const hist = (statusOf(p).history || []).filter(h => h.turn < ((p.turn || {}).no || 0));
+  const earlier = { c: hist.flatMap(h => (h.challenges || []).map(x => ({ t: h.turn, s: x.assumption + " " + x.reason }))),
+                    i: hist.flatMap(h => (h.ideas || []).map(x => ({ t: h.turn, s: x.idea + " " + x.why }))) };
+  const split = (items, prev, text) => { const fresh = [], standing = [];
+    items.forEach(x => { const hit = prev.find(e => similar(text(x), e.s) >= 0.5); (hit ? standing : fresh).push(Object.assign({ since: hit && hit.t }, x)); });
+    return { fresh, standing }; };
+  return { c: split(pl.challenges || [], earlier.c, x => x.assumption + " " + x.reason), i: split(pl.ideas || [], earlier.i, x => x.idea + " " + x.why) };
+}
+function notesBlock(p, pl) {
+  const k = consolidate(p, pl), box = el("div", "stack");
+  k.c.fresh.forEach(x => box.append(add(el("div", "note challenge"), el("b", null, "Challenge: "), document.createTextNode(x.assumption + " "), el("span", "small", x.reason))));
+  k.i.fresh.forEach(x => box.append(add(el("div", "note idea"), el("b", null, "Idea: "), document.createTextNode(x.idea + " "), el("span", "small", x.why))));
+  const old = k.c.standing.length + k.i.standing.length;
+  if (old) box.append(add(el("details"), el("summary", null, plural(old, "earlier point") + " still standing (raised before)"),
+    add(el("div", "stack small"), ...k.c.standing.map(x => el("p", "note challenge", "From round " + x.since + ": " + x.assumption)),
+      ...k.i.standing.map(x => el("p", "note idea", "From round " + x.since + ": " + x.idea)))));
+  return box.children.length ? add(el("div", "stack"), el("h3", null, k.c.fresh.length + k.i.fresh.length ? "What the interviewer noticed" : "Nothing new noticed this turn"), box) : null;
+}
+
+/* drafts (U3) */
+const dkey = (p, t) => p.uid + "/" + t.no;
+function mergeServerDrafts() {
+  P().forEach(p => { const t = p.turn; if (!t || t.state !== "waiting_owner") return;
+    const k = dkey(p, t), dr = drafts[k] = drafts[k] || {}, srv = statusOf(p).drafts || {};
+    Object.entries(srv).forEach(([qid, d]) => { if (!dr[qid] || (!dr[qid].local)) dr[qid] = { kind: d.kind, text: d.text || "", saved: "hub" }; }); });
+}
+function saveDraft(p, t, qid, d, note) {
+  d.local = true; d.saved = "saving";
+  clearTimeout(saveTimers[p.uid + qid]);
+  saveTimers[p.uid + qid] = setTimeout(async () => {
+    try { await rpc("control_room_save_draft", { p_project: p.uid, p_turn: t.no, p_qid: qid, p_kind: d.kind, p_text: d.kind === "answer" ? d.text : null }); d.saved = "hub"; }
+    catch (e) { if (e.owner || e.auth) return authFail("Signed out: " + e.message); d.saved = "local"; }
+    d.local = false; if (note && note.isConnected) note.textContent = savedText(d);
+  }, 700);
+  if (note) note.textContent = savedText(d);
+}
+const savedText = d => d.saved === "hub" ? "Saved. You can carry on later on any device." : d.saved === "local" ? "Saved on this device only for now (it didn't reach the control room yet)." : d.saved === "saving" ? "Saving…" : "";
+
 function turnCard(p) {
-  const c = el("section", "card"), t = p.turn || {}, pl = t.payload || {};
-  c.append(add(el("div", "row"), el("h3", null, p.title), el("span", "pill wait", "Turn " + (t.no || p.turns))));
-  if (t.state === "refused" || (t.state === "requested" && ["local_uncertain", "local_failed"].includes(t.job_state))) {
-    c.append(el("p", null, "This turn didn't produce questions: " + (t.refused || t.error || "the Mac didn't report in time") + "."));
-    c.append(el("p", "small", "Nothing is retried automatically."));
-    c.append(add(el("div", "row"), btn("Try another turn", "primary", () => act("control_room_project_action", { p_project: p.uid, p_action: "continue" }, "Another turn is queued.")),
-      stopBtn(p)));
+  const c = el("section", "card"), t = p.turn || {}, pl = t.payload || {}, sit = situation(p), [now, next] = explain(p);
+  c.append(add(el("div", "row"), el("h3", null, p.title), el("span", "pill wait", "Round " + (t.no || p.turns))), el("p", null, now));
+  if (sit === "contact_lost" || sit === "turn_refused") {
+    c.append(nextBox(next));
+    c.append(add(el("div", "row"), turnsLeft() ? btn("Ask again (uses 1 round)", "primary", () => act("control_room_project_action", { p_project: p.uid, p_action: "continue" }, "Asked again. New questions will appear here.")) : null, stopBtn(p)));
     return c;
   }
-  if (t.state === "waiting_owner" && pl.done) {
-    c.append(el("p", null, "The interviewer has no more consequential questions: " + (pl.done_reason || "") ));
-    notes(c, pl);
+  if (pl.done) {
+    c.append(nextBox(next));
+    const nb = notesBlock(p, pl); if (nb) c.append(nb);
     const fin = btn("Finish discovery", "primary", async () => {
       if (!(await act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: [], p_continue: false }))) return;
       const r = await act("control_room_project_action", { p_project: p.uid, p_action: "finish" }, "Discovery finished.");
       if (r && (r.open_high_consequence || r.unconfirmed_suggestions)) toast((r.open_high_consequence || 0) + " important question(s) still open and " + (r.unconfirmed_suggestions || 0) + " suggestion(s) unconfirmed; they stay visible, never filled in."); });
-    c.append(add(el("div", "row"), fin, btn("Keep going anyway", null, () => act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: [], p_continue: true }, "Another turn is queued."))));
+    c.append(add(el("div", "row"), fin, turnsLeft() ? btn("Ask for more questions (uses 1 round)", null, () => act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: [], p_continue: true }, "Asked for more questions.")) : null));
     return c;
   }
-  if (t.state !== "waiting_owner") {
-    c.append(el("p", "small", "Nothing to answer yet: " + (STAGE[t.stage] || "waiting for your Mac to run the turn") + "."));
-    return c;
-  }
-  notes(c, pl);
   suggestions(c, p);
-  const key = p.uid + "/" + t.no, dr = drafts[key] = drafts[key] || {};
-  (pl.questions || []).forEach(q => {
-    const d = dr[q.id] = dr[q.id] || { kind: "answer", text: "" };
-    const box = el("div", "q");
-    box.append(add(el("div", "row"), el("span", "pill" + (q.consequence === "high" ? " bad" : ""), q.consequence === "high" ? "Important" : "Useful")),
-      el("h3", null, q.question));
-    box.append(add(el("details"), el("summary", null, "Why this matters"), add(el("div", "stack small"),
-      el("p", null, q.why), el("p", null, "If this is wrong: " + q.risk_if_wrong), el("p", null, "It tests the assumption: " + q.tests_assumption))));
-    const seg = el("div", "seg"), body = el("div", "stack");
-    const opts = [["answer", "Answer"], ["assume", "Use assumption"], ["skip", "Skip"]].filter(o => o[0] !== "assume" || q.proposed_assumption);
-    seg.style.gridTemplateColumns = "repeat(" + opts.length + ",1fr)";
-    const drawBody = () => {
-      seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === d.kind));
-      body.replaceChildren();
-      if (d.kind === "answer") {
-        const ta = el("textarea"); ta.maxLength = 600; ta.value = d.text; ta.setAttribute("aria-label", "Your answer to: " + q.question);
-        ta.oninput = () => { d.text = ta.value; };
-        const chips = el("div", "chips");
-        (q.suggested_answers || []).forEach(s => { const ch = el("button", "chip", s); ch.type = "button"; ch.onclick = () => { ta.value = d.text = s; ta.focus(); }; chips.append(ch); });
-        add(body, chips, ta);
-      } else if (d.kind === "assume") {
-        add(body, el("p", "note", "Assume: " + q.proposed_assumption), el("p", "small", "Risk if that's wrong: " + q.risk_if_wrong));
-      } else body.append(el("p", "small", "Skipped questions stay open and visible; nothing is filled in for you."));
-    };
-    opts.forEach(([k, label]) => { const b = btn(label); b.dataset.k = k; b.onclick = () => { d.kind = k; drawBody(); }; seg.append(b); });
-    drawBody();
-    add(box, seg, body);
-    c.append(box);
-  });
+  const qs = pl.questions || [], key = dkey(p, t), dr = drafts[key] = drafts[key] || {};
+  qs.forEach(q => { dr[q.id] = dr[q.id] || { kind: null, text: "" }; });
+  const f = flow[key] = flow[key] || { i: 0 };
+  const chosen = q => { const d = dr[q.id]; return d.kind === "answer" ? (d.text || "").trim() !== "" : !!d.kind; };
+  const dots = add(el("div", "dots"), ...qs.map((q, i) => { const d = el("i", i === f.i ? "on" : chosen(q) ? "done" : ""); return d; }));
+  dots.setAttribute("aria-hidden", "true");
+  const redraw = () => { const v = $("#view"); v.dataset.stale = ""; render(); };
+  if (f.i < qs.length) {
+    const q = qs[f.i], d = dr[q.id];
+    if (f.i === 0) { const nb = notesBlock(p, pl); if (nb) c.append(add(el("details"), el("summary", null, "Before the questions: what the interviewer noticed"), nb)); }
+    c.append(add(el("div", "row"), dots, el("span", "small", "Question " + (f.i + 1) + " of " + qs.length + (q.consequence === "high" ? " · important" : ""))));
+    const h = el("p", "qtitle", q.question); h.id = "qt-" + q.id; c.append(h);
+    c.append(add(el("p", "why"), el("b", null, "Why it matters: "), document.createTextNode(q.why)));
+    c.append(add(el("details"), el("summary", null, "What could go wrong"), add(el("div", "stack small"),
+      el("p", null, "If this is wrong: " + q.risk_if_wrong), el("p", null, "It checks the assumption: " + q.tests_assumption))));
+    const note = el("p", "saved", savedText(d)); note.setAttribute("aria-live", "polite");
+    const ta = el("textarea"); ta.maxLength = 600; ta.value = d.kind === "answer" ? d.text : ""; ta.setAttribute("aria-labelledby", h.id); ta.placeholder = "Type your answer, or tap a suggestion and edit it";
+    ta.oninput = () => { d.kind = "answer"; d.text = ta.value; marks(); saveDraft(p, t, q.id, d, note); };
+    const choice = el("div", "choice");
+    const opt = (label, k, text) => { const b = btn(label); b.dataset.k = k; if (text != null) b.dataset.text = text;
+      b.onclick = () => { d.kind = k; if (k === "answer") { d.text = text; ta.value = text; } marks(); saveDraft(p, t, q.id, d, note); if (k === "answer") ta.focus(); };
+      return b; };
+    (q.suggested_answers || []).forEach(s => choice.append(opt(s, "answer", s)));
+    if (q.proposed_assumption) choice.append(opt("Use the interviewer's assumption: " + q.proposed_assumption, "assume"));
+    const marks = () => choice.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed",
+      b.dataset.k === "assume" ? d.kind === "assume" : d.kind === "answer" && b.dataset.text === d.text));
+    marks();
+    c.append(el("p", "small", "Suggested answers (tap one, then edit if you like)"), choice, ta, note);
+    const msg = el("p", "small"); msg.setAttribute("role", "status");
+    const nextQ = () => { if (!chosen(q)) { msg.textContent = "Type an answer, tap a suggestion, use the assumption, or choose Skip."; return; } f.i++; redraw(); };
+    c.append(add(el("div", "row"), f.i ? btn("Back", null, () => { f.i--; redraw(); }) : null, btn(f.i === qs.length - 1 ? "Review answers" : "Next question", "primary", nextQ),
+      btn("Skip this one", "link", () => { d.kind = "skip"; d.text = ""; saveDraft(p, t, q.id, d); f.i++; redraw(); })), msg);
+    c.append(nextBox(next));
+    return c;
+  }
+  /* review screen: one summary, one send */
+  c.append(add(el("div", "row"), dots, el("span", "small", "Check your answers")));
+  const ul = el("ul", "reg review");
+  qs.forEach((q, i) => { const d = dr[q.id];
+    const txt = d.kind === "answer" ? d.text : d.kind === "assume" ? "Assume: " + q.proposed_assumption : d.kind === "skip" ? "Skipped (stays open)" : "Not answered yet";
+    ul.append(add(el("li"), el("span", null, q.question), add(el("span", "row"), el("b", null, txt), btn("Change", "link", () => { f.i = i; redraw(); })))); });
+  c.append(ul);
   const msg = el("p", "small"); msg.setAttribute("role", "status");
   const send = async cont => {
-    const ans = (pl.questions || []).map(q => { const d = dr[q.id]; return { qid: q.id, kind: d.kind, text: d.kind === "answer" ? d.text.trim() : null }; });
-    const blank = ans.find(a => a.kind === "answer" && !a.text);
-    if (blank) { msg.textContent = "Question " + blank.qid.slice(1) + " has no answer yet: type one, use the assumption, or skip it."; return; }
-    const r = await act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: ans, p_continue: cont },
-      cont ? "Sent. The next questions will appear here." : "Saved. The interview is paused.");
-    if (r) delete drafts[key];
+    const ans = qs.map(q => { const d = dr[q.id]; return { qid: q.id, kind: d.kind, text: d.kind === "answer" ? (d.text || "").trim() : null }; });
+    const blank = ans.findIndex(a => !a.kind || (a.kind === "answer" && !a.text));
+    if (blank >= 0) { msg.textContent = "Question " + (blank + 1) + " has no answer yet."; return; }
+    const r = await act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: ans, p_continue: cont }, null);
+    if (!r) return;
+    delete drafts[key]; delete flow[key]; $("#view").dataset.stale = ""; render();
+    toast(r.paused_reason === "no_turns_left" ? "Answers saved. The interview is paused because no rounds are left." : cont ? "Sent. The next questions will appear in Needs My Attention." : "Saved. The interview is paused.");
   };
-  c.append(add(el("div", "row"), btn("Send and continue", "primary", () => send(true)), btn("Send and pause", null, () => send(false))), msg);
+  const left = turnsLeft();
+  c.append(nextBox(left ? "Send to get the next questions (uses 1 of " + left + " rounds left), or save and pause." : "Your Mac has no interview rounds left, so your answers will be saved and the interview paused. More rounds need your approval."));
+  c.append(add(el("div", "row"), left ? btn("Send and get next questions", "primary", () => send(true)) : btn("Save my answers", "primary", () => send(false)),
+    left ? btn("Save and pause", null, () => send(false)) : null), msg);
   return c;
-}
-function notes(c, pl) {
-  (pl.challenges || []).forEach(x => c.append(add(el("div", "note challenge"), el("b", null, "Challenge: "), document.createTextNode(x.assumption + " "), el("span", "small", x.reason))));
-  (pl.ideas || []).forEach(x => c.append(add(el("div", "note idea"), el("b", null, "Idea: "), document.createTextNode(x.idea + " "), el("span", "small", x.why))));
 }
 function suggestions(c, p) {
   const sug = (p.requirements || []).filter(r => r.status === "suggested");
   if (!sug.length) return;
   c.append(el("h3", null, "From your background, please check"));
   sug.forEach(r => c.append(add(el("div", "note"), el("p", null, r.statement),
-    el("p", "small", "Suggested from " + r.context_ref + " as you approved it (" + r.context_sha256 + "). Not a requirement until you confirm."),
+    el("p", "small", "Taken from background item " + r.context_ref + " that you approved. Not a requirement until you confirm it."),
     add(el("div", "row"), btn("Confirm", null, () => act("control_room_review_suggestion", { p_project: p.uid, p_key: r.key, p_accept: true }, "Confirmed.")),
-      btn("Not right", null, () => act("control_room_review_suggestion", { p_project: p.uid, p_key: r.key, p_accept: false }, "Marked as open; the interviewer may ask about it."))))));
+      btn("Not right", null, () => act("control_room_review_suggestion", { p_project: p.uid, p_key: r.key, p_accept: false }, "Marked as open."))))));
 }
 function stopBtn(p) {
-  const b = btn(confirmStop[p.uid] ? "Tap again to stop" : "Stop project", "danger", () => {
+  return btn(confirmStop[p.uid] ? "Tap again to stop" : "Stop project", "danger", () => {
     if (!confirmStop[p.uid]) { confirmStop[p.uid] = 1; render(); return; }
     delete confirmStop[p.uid]; act("control_room_project_action", { p_project: p.uid, p_action: "stop" }, "Project stopped.");
   });
-  return b;
 }
 
 /* ---------- lists and detail ---------- */
-function summaryLine(p) {
-  const c = p.counts || {}, t = p.turn || {};
-  let now = STATE[p.state][0];
-  if (p.state === "interviewing") now = t.stage ? "Turn " + t.no + ": " + STAGE[t.stage] : t.job_state === "local_queued" ? "Turn " + t.no + ": waiting for your Mac" : "Turn " + t.no;
-  return now + " · " + (c.confirmed || 0) + " confirmed, " + (c.assumed || 0) + " assumed, " + (c.open || 0) + " open" + (c.suggested ? ", " + c.suggested + " to check" : "");
-}
+function counts(p) { const c = p.counts || {}; return (c.confirmed || 0) + " confirmed, " + (c.assumed || 0) + " assumed, " + (c.open || 0) + " open" + (c.suggested ? ", " + c.suggested + " to check" : ""); }
 function viewList(which) {
   $("#title").textContent = which === "done" ? "Completed Projects" : "Projects in Progress";
-  const list = P().filter(which === "done" ? completed : inProgress), box = el("div", "stack");
-  list.forEach(p => { const b = el("button", "tile"); b.type = "button"; b.style.minHeight = "0"; b.onclick = () => go("p/" + p.uid);
-    box.append(add(b, add(el("div", "row"), el("b", null, p.title), el("span", "pill " + STATE[p.state][1], STATE[p.state][0])),
-      el("span", "small", summaryLine(p)), el("span", "small", "Updated " + ago(p.updated_at)))); });
-  if (!list.length) box.append(el("p", "empty", which === "done" ? "Nothing completed or stopped yet." : "No projects running. Start one with New Project."));
+  const box = el("div", "stack");
+  const row = p => { const b = el("button", "tile"); b.type = "button"; b.style.minHeight = "0"; b.onclick = () => go("p/" + p.uid);
+    const pill = PILL[situation(p)] || ["", ""];
+    return add(b, add(el("div", "row"), el("b", null, p.title), el("span", "pill " + pill[1], pill[0])),
+      el("span", null, explain(p)[0]), el("span", "small", counts(p) + " · updated " + ago(p.updated_at))); };
+  const groups = which === "done"
+    ? [["delivered", "Completed", "Nothing is delivered yet: projects complete once research and build exist."], ["stopped", "Stopped by you", "Nothing stopped."]]
+    : [["need", "Needs you", null], ["working", "Working", null], ["paused", "Paused", null], ["ready", "Discovery done, waiting for research", null]];
+  groups.forEach(([g, label, empty]) => {
+    const items = P().filter(p => g === "delivered" ? false : GROUP[situation(p)] === g);
+    if (!items.length && !empty) return;
+    box.append(el("h2", null, label + " (" + items.length + ")"));
+    items.forEach(p => box.append(row(p)));
+    if (!items.length) box.append(el("p", "empty", empty));
+  });
+  if (which !== "done" && !P().some(inProgress)) box.append(el("p", "empty", "No projects running."), nextBox("Start one when you are ready.", turnsLeft() ? ["Start a new project", () => go("new")] : null));
   return box;
 }
 function viewProject(uid) {
   const p = P().find(x => x.uid === uid);
   if (!p) { $("#title").textContent = "Project"; return el("p", "empty", "That project isn't here."); }
   $("#title").textContent = p.title;
-  const box = el("div", "stack");
-  box.append(add(el("div", "card"), add(el("div", "row"), el("span", "pill " + STATE[p.state][1], STATE[p.state][0]), el("span", "small", summaryLine(p))),
-    el("p", null, p.idea)));
-  if (needsMe(p)) box.append(turnCard(p));
+  const box = el("div", "stack"), [now, next] = explain(p), sit = situation(p), pill = PILL[sit] || ["", ""];
+  box.append(add(el("div", "card"), add(el("div", "row"), el("span", "pill " + pill[1], pill[0]), el("span", "small", counts(p))), el("p", null, now), el("p", "small", p.idea)));
+  if (sit === "reading_needed") box.append(readingCard() || nextBox(next));
+  else if (needsMe(p)) box.append(turnCard(p)); else box.append(nextBox(next));
+  if (sit === "paused" || sit === "out_of_turns") box.append(add(el("div", "row"),
+    btn("Finish discovery", "primary", () => act("control_room_project_action", { p_project: p.uid, p_action: "finish" }, "Discovery finished.")),
+    turnsLeft() ? btn("Continue the interview (uses 1 round)", null, () => act("control_room_project_action", { p_project: p.uid, p_action: "continue" }, "Asked for more questions.")) : null,
+    stopBtn(p)));
+  else if (inProgress(p) && !needsMe(p)) box.append(add(el("div", "row"), stopBtn(p)));
+  if (sit === "ready" || (p.counts || {}).confirmed) box.append(briefCard(p));
+  const rds = ((S && S.readings) || []).filter(r => r.project === p.uid);
+  if (rds.length) box.append(add(el("details", "card"), el("summary", null, "Usage readings for this project (" + rds.length + ")"),
+    add(el("ul", "reg small"), ...rds.map(r => el("li", null, "Round " + r.turn + ", " + r.kind + ": " + r.codex_pct + "% at " +
+      new Date(r.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))));
   const groups = [["confirmed", "Confirmed"], ["assumed", "Assumed with your approval"], ["suggested", "Suggested from your background, not yet confirmed"], ["open", "Still open"]];
-  const reg = el("div", "card");
-  reg.append(el("h2", null, "Requirements"));
+  const reg = add(el("details", "card"), el("summary", null, "What we know so far (" + counts(p) + ")"));
   groups.forEach(([s, label]) => { const items = (p.requirements || []).filter(r => r.status === s); if (!items.length) return;
     reg.append(el("h3", null, label + " (" + items.length + ")"));
     reg.append(add(el("ul", "reg"), ...items.map(r => add(el("li"), el("span", null, r.statement),
       el("span", "small", (r.source === "context" ? "From " + r.context_ref + " as approved (" + r.context_sha256 + ") · " : r.source === "owner" ? "Your answer · " : "") +
         (r.risk ? "Risk if wrong: " + r.risk + " · " : "") + (r.consequence === "high" ? "Important" : "Useful")))))); });
-  if (!(p.requirements || []).length) reg.append(el("p", "small", "Nothing yet. The first turn adds questions here."));
   box.append(reg);
   if ((p.context || []).length) box.append(add(el("div", "card"), el("h2", null, "Background you shared"),
     add(el("ul", "reg small"), ...p.context.map(c => el("li", null, c.id + " · " + KIND[c.kind] + ": " + c.ref)))));
-  if (inProgress(p)) box.append(add(el("div", "row"),
-    p.state === "awaiting_owner" && (!p.turn || p.turn.state === "answered") ? btn("Finish discovery", "primary", () => act("control_room_project_action", { p_project: p.uid, p_action: "finish" }, "Discovery finished.")) : null,
-    p.state === "awaiting_owner" && p.turn && p.turn.state === "answered" ? btn("Continue the interview", null, () => act("control_room_project_action", { p_project: p.uid, p_action: "continue" }, "Another turn is queued.")) : null,
-    stopBtn(p)));
   return box;
+}
+function briefText(p) {
+  const by = s => (p.requirements || []).filter(r => r.status === s);
+  const sec = (h, items, f) => items.length ? "\n" + h + "\n" + items.map(f).join("\n") + "\n" : "";
+  return p.title + "\n" + "Discovery brief, " + new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) + "\n\nIdea: " + p.idea + "\n" +
+    sec("Agreed", by("confirmed"), r => "- " + r.statement) +
+    sec("Assumed, with the risk if wrong", by("assumed"), r => "- " + r.statement + (r.risk ? " (risk: " + r.risk + ")" : "")) +
+    sec("Suggested from your background, not yet confirmed", by("suggested"), r => "- " + r.statement) +
+    sec("Still open", by("open"), r => "- " + r.statement + (r.consequence === "high" ? " (important)" : ""));
+}
+function briefCard(p) {
+  const pre = el("pre", "brief", briefText(p));
+  pre.style.cssText = "white-space:pre-wrap;font:inherit;margin:0;max-height:320px;overflow:auto";
+  return add(el("section", "card"), add(el("div", "row"), el("h2", null, "Brief so far"), el("span", "pill " + (situation(p) === "ready" ? "good" : ""), situation(p) === "ready" ? "Ready" : "Draft")),
+    el("p", "small", "Everything agreed in the interview, in one place. Copy it or print it; nothing is sent anywhere."), pre,
+    add(el("div", "row"), btn("Copy the brief", "primary", async () => { try { await navigator.clipboard.writeText(briefText(p)); toast("Copied."); } catch { toast("Couldn't copy; select the text instead."); } }),
+      btn("Print or save as PDF", null, () => { const w = window.open("", "_blank"); if (!w) return toast("Allow pop-ups to print.");
+        const d = w.document; d.title = p.title; const pr = d.createElement("pre"); pr.style.cssText = "white-space:pre-wrap;font:14px/1.5 system-ui";
+        pr.textContent = briefText(p); d.body.append(pr); w.print(); })));
 }
 function renderAdvanced(p) {
   const a = $("#advancedDetail"); a.replaceChildren();
-  if (!p || !p.turn) return;
-  a.append(el("p", "mono", "project " + p.uid + " · turn " + p.turn.no + " · turn " + p.turn.state + " · job " + (p.turn.job_state || "–") + (p.turn.stage ? " · stage " + p.turn.stage : "")));
+  if (p && p.turn) a.append(el("p", "mono", "project " + p.uid + " · round " + p.turn.no + " · " + p.turn.state + " · job " + (p.turn.job_state || "–") + (p.turn.stage ? " · stage " + p.turn.stage : "") + " · " + situation(p)));
+  const load2 = btn("Show recent jobs here", null, async () => {
+    load2.disabled = true;
+    try { const snap = await rpc("control_room_snapshot");
+      const jobs = (snap && snap.jobs) || [];
+      a.append(add(el("ul", "reg small"), ...jobs.slice(0, 15).map(j => el("li", null, (j.title || "Job") + ": " + ((j.explain || {}).headline || j.state || "")))));
+      if (!jobs.length) a.append(el("p", "small", "No jobs."));
+    } catch (e) { a.append(el("p", "small", "Couldn't load jobs: " + e.message)); }
+  });
+  a.append(load2);
 }
 
 /* ---------- sign-in, shared with index.html and broker.html ---------- */
 function show(signedIn) { if (!signedIn) return wipe(""); active = true; $("#loginView").hidden = true; $("#appView").hidden = false; schedule(); load(); goLive(); }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && D) load(); });
-setInterval(() => { if (D && $("#view").dataset.page !== "new") $("#fresh").textContent = "Updated " + ago(new Date(fetchedAt).toISOString()) + (DEMO ? "" : live ? " · live" : " · checking every minute") + (D.synthetic_only ? " · test mode: synthetic projects only" : ""); }, 15000);
+setInterval(() => { if (D && $("#view").dataset.page !== "new") $("#fresh").textContent = freshText(); }, 15000);
 $("#signout").onclick = () => authFail("Signed out. Nothing from the control room is left on this page.");
 if (DEMO) { $("#demoNote").hidden = false; show(true); }
-else if (!sb) { $("#appView").hidden = false; banner("The page couldn't load its hub library. Check your connection and reload."); }
+else if (!sb) { $("#appView").hidden = false; banner("The page couldn't finish loading. Check your connection and reload."); }
 else {
   $("#loginForm").addEventListener("submit", async e => { e.preventDefault(); $("#loginMsg").textContent = "Sending…";
     const { error } = await sb.auth.signInWithOtp({ email: $("#email").value.trim(), options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
