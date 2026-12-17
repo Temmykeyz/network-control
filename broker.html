@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Broker control room</title>
+<meta name="claude:search" content="Owner control room for an AI job broker: live job list with plain-English status, timelines and evidence, approval buttons, connection and usage panels. Works on desktop and phone, styled like a calm operations console with coloured status lights.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<style>
+/* Same look and sign-in as index.html, so the two pages read as one control room. */
+:root{
+  --bg:#f3f4f7;--panel:#fff;--ink:#151a24;--muted:#5d6577;--line:#dde1ea;--accent:#2f5bd8;--accent-ink:#fff;--soft:#eaf0ff;
+  --go:#1f8a4c;--wait:#c77700;--stop:#c8352b;--sleep:#8a90a0;--go-soft:#e3f4ea;--wait-soft:#fff1dc;--stop-soft:#fde7e5;
+  --display:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;--body:"IBM Plex Sans",system-ui,-apple-system,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#10131a;--panel:#181c26;--ink:#e9ecf3;--muted:#a2a9b8;--line:#2a3040;--accent:#7c9cff;--accent-ink:#0d1220;--soft:#1d2740;
+  --go:#4cc47f;--wait:#f0a43a;--stop:#ff6b5e;--sleep:#7a8194;--go-soft:#16281f;--wait-soft:#2c2213;--stop-soft:#2e1816;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right,0px)) 64px max(16px,env(safe-area-inset-left,0px));display:grid;gap:26px}
+h1{font:800 clamp(24px,4.4vw,36px)/1.1 var(--display);margin:0;text-wrap:balance}
+h2{font:600 21px/1.2 var(--display);margin:0 0 10px}
+.small{font-size:13px;color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{font:inherit;font-weight:500;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;padding:8px 13px;cursor:pointer;min-height:44px;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{border-color:var(--accent)}.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.danger{color:var(--stop);border-color:color-mix(in srgb,var(--stop) 40%,var(--line))}.btn:disabled{opacity:.5;cursor:default}
+.btn:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.empty{background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:16px;color:var(--muted)}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;white-space:nowrap;background:var(--soft);color:var(--ink)}
+.pill.good{background:var(--go-soft);color:var(--go)}.pill.attention{background:var(--stop-soft);color:var(--stop)}
+.pill.approval{background:var(--wait-soft);color:var(--wait)}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(140%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;max-width:calc(100vw - 32px)}
+.toast.show{transform:translateX(-50%);opacity:1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<!-- ===== SETTINGS: same hub as index.html ===== -->
+<script>
+window.HUB = { url: "https://uamzubizuicvnpqozlla.supabase.co", key: "sb_publishable_ljpn2vfXf4rSdMWdi_kkwQ_md7e9hQR" };
+</script>
+
+<div id="loginView" class="wrap" hidden>
+  <div class="card" style="max-width:440px;margin:12vh auto 0;display:grid;gap:14px">
+    <h1>Broker control room</h1>
+    <p class="small" style="font-size:15px">Sign in with your owner email. You'll get a link; open it on this device. If you're already signed in on the Network Control Room, this page uses the same sign-in.</p>
+    <form id="loginForm" class="row">
+      <label for="email" class="small" style="flex-basis:100%">Email</label>
+      <input id="email" type="email" required autocomplete="email" style="flex:1 1 220px;font:inherit;font-size:16px;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:44px">
+      <button class="btn primary" type="submit">Send link</button>
+    </form>
+    <div id="loginMsg" class="small"></div>
+  </div>
+</div>
+
+<div id="appView" class="wrap" hidden>
+
+<style>
+.top{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.light{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;font:800 24px var(--display);color:#fff;background:var(--go);flex:none}
+.light.approval{background:var(--wait)}.light.attention{background:var(--stop)}
+.grow{flex:1 1 300px}
+.live{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--sleep);flex:none}
+.dot.go{background:var(--go);box-shadow:0 0 0 3px var(--go-soft)}.dot.wait{background:var(--wait)}.dot.stop{background:var(--stop)}
+.demo{background:var(--wait-soft);color:var(--ink);border-radius:10px;padding:10px 14px;font-size:14px}
+.banner{background:var(--soft);border-radius:10px;padding:10px 14px}
+</style>
+<header class="top">
+  <div class="light" id="light">✓</div>
+  <div class="grow">
+    <h1 id="headline">Loading…</h1>
+    <p class="small" style="margin:4px 0 0;font-size:15px" id="subline">Jobs between Claude and ChatGPT, on your Mac and in the cloud.</p>
+  </div>
+  <div class="row">
+    <span class="live" id="live"><span class="dot"></span><span>Connecting</span></span>
+    <a class="btn" href="index.html">Network</a>
+    <button class="btn" id="refresh">Refresh</button>
+    <button class="btn" id="signout">Sign out</button>
+  </div>
+</header>
+<div class="demo" id="demoNote" hidden>Sample data for review: nothing here is live, and buttons only change this preview.</div>
+<div class="banner" id="banner" hidden></div>
+
+<style>
+.needs{display:grid;gap:12px}
+.need{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--wait);border-radius:14px;padding:14px 16px;display:grid;gap:8px}
+.need.attention{border-left-color:var(--stop)}
+.need h3{font:600 17px/1.3 var(--body);margin:0}
+.need p{margin:0}
+.confirm{background:var(--soft);border-radius:10px;padding:10px 12px;display:grid;gap:8px}
+</style>
+<section aria-labelledby="h-needs"><h2 id="h-needs">Needs you</h2><div class="needs" id="needs"></div></section>
+
+<style>
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:99px;padding:6px 14px;min-height:44px;cursor:pointer}
+.tab[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.jobs{display:grid;gap:12px}
+.job{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:grid;gap:10px}
+.job-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.job-head h3{font:600 17px/1.3 var(--body);margin:0;flex:1 1 220px}
+.route{font-size:12px;font-weight:600;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 7px;white-space:nowrap}
+.route.C{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.stages{display:grid;gap:6px}
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px}
+.strip i{height:8px;border-radius:4px;background:var(--line)}.strip i.done{background:var(--go)}.strip i.now{background:var(--accent)}
+.strip i.bad{background:var(--stop)}
+@media (prefers-reduced-motion:no-preference){.strip i.now{animation:pulse 1.6s ease-in-out infinite}}
+@keyframes pulse{50%{opacity:.45}}
+.now-line{font-size:14px}.now-line b{font-weight:600}
+.why{font-size:15px}.why b{font-weight:600}.next{font-size:14px;color:var(--muted)}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;font-size:12px;color:var(--muted)}
+.step{border-top:4px solid var(--line);padding-top:5px}
+.step.done{border-color:var(--go);color:var(--ink)}.step.now{border-color:var(--accent);color:var(--ink);font-weight:600}
+.step.bad{border-color:var(--stop);color:var(--stop);font-weight:600}
+details>summary{cursor:pointer;color:var(--accent);font-weight:500;font-size:14px;min-height:32px;display:flex;align-items:center}
+.ev{display:grid;gap:10px;padding-top:6px}
+.kv{display:grid;grid-template-columns:minmax(110px,max-content) minmax(0,1fr);gap:4px 14px;font-size:14px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere}
+.mono{font-family:var(--mono);font-size:13px}
+.bars{display:grid;gap:6px;font-size:13px}
+.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.5em;gap:8px;align-items:center}
+.bar i{display:block;height:10px;border-radius:5px;background:var(--accent)}.bar i.w{background:var(--sleep)}.bar i.m{background:var(--go)}
+.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.errs{margin:0;padding-left:20px;display:grid;gap:3px;font-size:14px}
+.tl{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.tl li{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.tl li:last-child{border-bottom:0}.tl time{color:var(--muted);font-variant-numeric:tabular-nums}
+.tl small{display:block;color:var(--muted);overflow-wrap:anywhere}
+.finding{border-left:3px solid var(--wait);padding:4px 10px;font-size:14px}
+.late{background:var(--wait-soft);border-radius:10px;padding:10px 12px;font-size:14px}
+</style>
+<section aria-labelledby="h-jobs">
+  <h2 id="h-jobs">Jobs</h2>
+  <div class="tabs" role="group" aria-label="Show jobs">
+    <button class="tab" data-f="all" aria-pressed="true">All</button>
+    <button class="tab" data-f="B" aria-pressed="false">Mac · B</button>
+    <button class="tab" data-f="A" aria-pressed="false">Cloud routine · A</button>
+    <button class="tab" data-f="C" aria-pressed="false">API · C</button>
+    <button class="tab" data-f="problem" aria-pressed="false">Problems</button>
+  </div>
+  <div class="jobs" id="jobs"></div>
+</section>
+
+<style>
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:4px;align-content:start}
+.tile .t{display:flex;gap:8px;align-items:center;font-weight:600}
+.tile b.big{font:800 28px/1.1 var(--display);font-variant-numeric:tabular-nums}
+</style>
+<section aria-labelledby="h-conn"><h2 id="h-conn">Connections</h2><div class="tiles" id="conn"></div></section>
+<section aria-labelledby="h-use"><h2 id="h-use">Usage</h2><div class="tiles" id="usage"></div></section>
+
+<style>
+.locks{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.locks li{display:flex;gap:10px;align-items:center;font-size:14px}
+.lock{font-size:12px;font-weight:600;border-radius:99px;padding:2px 9px;background:var(--soft);color:var(--muted)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;align-items:start}
+select{font:inherit;font-size:16px;min-height:44px;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+</style>
+<section aria-labelledby="h-safe">
+  <h2 id="h-safe">Safety and controls</h2>
+  <div class="two">
+    <div class="card" style="display:grid;gap:10px">
+      <b>Locked off</b>
+      <ul class="locks" id="locks"></ul>
+      <p class="small" style="margin:0">These can only change through a reviewed database change, not from this page.</p>
+    </div>
+    <div class="card" style="display:grid;gap:10px">
+      <b>Start a synthetic test</b>
+      <p class="small" style="margin:0">Creates one job from a fixed, synthetic template. It waits for your approval, then for you to run the runner on the Mac.</p>
+      <div class="row">
+        <label for="tpl" class="small" style="flex-basis:100%">Template</label>
+        <select id="tpl"><option value="probe_general">General: meeting notes to actions</option><option value="probe_coding">Coding: fix and review a small function</option></select>
+        <button class="btn" id="submit">Create job</button>
+      </div>
+      <div id="submitArea"></div>
+    </div>
+    <div class="card" style="display:grid;gap:10px" id="runnersCard"></div>
+  </div>
+</section>
+
+<details class="card">
+  <summary>How this page works</summary>
+  <ul class="small" style="font-size:14px;display:grid;gap:4px;padding-left:20px">
+    <li>The hub sends a signal whenever a job changes; this page then reloads its one snapshot. No AI is polled.</li>
+    <li>If the live link drops, the page refreshes once a minute until it reconnects. Every time shown is measured against the hub's clock, so ages stay right even if this device's clock is off.</li>
+    <li>Signing out, or the hub refusing your sign-in, clears everything this page showed before the sign-in screen returns.</li>
+    <li>Every button checks your owner email on the hub, and the hub writes each action to the job's timeline.</li>
+    <li>Nothing is retried for you. A job that times out stays "uncertain" until you look at it.</li>
+  </ul>
+</details>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+{
+const H = window.HUB, DEMO = window.BROKER_DEMO || null, $ = s => document.querySelector(s);
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const add = (p, ...k) => { k.forEach(c => c != null && p.append(c)); return p; };
+const sb = !DEMO && window.supabase ? supabase.createClient(H.url, H.key, { auth: { persistSession: true, detectSessionInUrl: true, flowType: "implicit" } }) : null;
+let D = null, filter = "all", channel = null, liveState = "connecting", lastEvent = null, loadTimer = null;
+/* One refresh timer, owned by schedule() alone. Drawing never touches it (in v3.6 the 15-second display tick reset it,
+   so the 60-second fallback never fired). While live, a full check every 5 minutes recovers any missed events. */
+const FALLBACK_MS = 60000, RECONCILE_MS = 300000;
+let active = false, refreshTimer = null, refreshEvery = 0;
+function schedule() {
+  const want = !active || DEMO ? 0 : liveState === "live" ? RECONCILE_MS : FALLBACK_MS;
+  if (want === refreshEvery) return;                       // already running at the right period: leave it alone
+  clearInterval(refreshTimer); refreshTimer = null; refreshEvery = want;
+  if (want) refreshTimer = setInterval(() => { if (!document.hidden) load(); }, want);
+}
+let offset = 0, fetchedAt = null, gen = 0;          // offset: hub clock minus this device's clock
+const confirmFor = {};
+
+/* ---------- time, measured on the hub's clock ---------- */
+const now = () => Date.now() + offset;
+const ageS = t => t ? Math.max(0, (now() - Date.parse(t)) / 1000) : null;
+const ago = s => s == null ? "never" : s < 45 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago";
+const when = t => ago(ageS(t));
+const hm = t => t ? new Date(Date.parse(t)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "–";
+const secs = v => v == null ? "–" : v < 90 ? Math.round(v) + " s" : (v / 60).toFixed(1) + " min";
+const money = v => v == null ? "–" : "$" + (Number(v) < 0.01 && Number(v) > 0 ? Number(v).toFixed(5) : Number(v).toFixed(2));
+function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
+function banner(t) { const b = $("#banner"); b.hidden = !t; b.textContent = t || ""; }
+
+const ROUTE = { A: ["Cloud routine · A", "Runs as a Claude cloud routine, reviewed by Codex on GitHub."],
+  B: ["Mac · B", "Runs on your Mac through the runner, using your subscriptions."],
+  C: ["API · C", "A metered API call, paid per token."] };
+const EVENT = {
+  local_submitted: "Created", local_approved: "Approved by you", local_claimed: "Taken by the Mac", local_reported: "Result reported",
+  local_report_refused: "Report refused by the hub", local_uncertain: "Time limit passed", local_late_report: "Late result kept as evidence",
+  local_cancelled: "Cancelled", local_stage: "Stage", reviewed: "Marked reviewed", dispatch_response: "Cloud answered",
+  dispatch_uncertain: "No answer from the cloud", held: "Held", needs_input: "Stalled", review_seen: "Codex review seen",
+  review_collected: "Review collected", blocked: "Blocked", verified: "Checks passed", verify_failed: "Checks failed", dispatched: "Sent to the cloud" };
+const evName = e => EVENT[e] || e.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+const STATE = {
+  local_pending_approval: "Needs approval", local_queued: "Ready for the Mac", local_claimed: "Running", local_done: "Passed",
+  local_failed: "Failed", local_uncertain: "Uncertain", local_cancelled: "Cancelled", dispatch_failed: "Didn't start",
+  dispatch_uncertain: "Uncertain", needs_input: "Stalled", verify_failed: "Failed checks", review_collected: "Review in", done: "Done",
+  blocked: "Blocked", queued: "Queued", running: "Running" };
+const PROBLEM = j => j.explain && j.explain.tone === "attention";
+
+/* Execution stages, per route. B comes from the runner; A from the broker's own states; C from the API job status. */
+const B_STAGES = [["preflight", "Checking tools and sign-in"], ["claude_task", "Claude drafting"], ["codex_review", "Codex reviewing"],
+  ["claude_final", "Claude finalising"], ["checks", "Deterministic checks"], ["usage_reading", "Waiting for your usage reading"],
+  ["reporting", "Reporting to the hub"]];
+const A_STAGES = [["queued", "Queued"], ["dispatched", "Starting the routine"], ["running", "Routine working"],
+  ["awaiting_review", "Waiting for Codex review"], ["awaiting_findings", "Collecting findings"], ["correcting", "Applying fixes"],
+  ["awaiting_verification", "Waiting for checks"], ["done", "Verified"]];
+const C_STAGES = [["queued", "Queued"], ["running", "Calling the API"], ["done", "Answer recorded"]];
+function execStages(j) {
+  let list, cur, bad = false, since = null;
+  if (j.route === "B") {
+    if (!j.stage && j.state !== "local_claimed") return null;
+    list = B_STAGES; cur = j.stage || "preflight"; since = j.stage_at;
+    bad = ["local_failed", "local_uncertain"].includes(j.state);
+    if (j.state === "local_done") cur = null;
+  } else if (j.route === "A") {
+    const st = j.state === "review_collected" ? "awaiting_findings" : j.state;
+    if (!A_STAGES.some(x => x[0] === st) && !["dispatch_failed", "dispatch_uncertain", "needs_input", "verify_failed", "blocked"].includes(j.state)) return null;
+    list = A_STAGES; cur = A_STAGES.some(x => x[0] === st) ? st : (j.state === "verify_failed" ? "awaiting_verification" : j.state === "dispatch_failed" ? "dispatched" : "running");
+    bad = PROBLEM(j); if (j.state === "done") cur = null;
+    if (j.state === "review_collected") { cur = "awaiting_findings"; }
+  } else {
+    list = C_STAGES; cur = j.status === "done" ? null : j.status === "running" ? "running" : "queued"; bad = j.status === "failed" || j.status === "blocked";
+  }
+  const idx = cur == null ? list.length : list.findIndex(x => x[0] === cur);
+  const strip = el("div", "strip"); strip.setAttribute("role", "img");
+  list.forEach((x, i) => strip.append(el("i", i < idx ? "done" : i === idx ? (bad ? "bad" : j.state === "review_collected" ? "done" : "now") : "")));
+  const label = cur == null ? "All stages complete." : (bad ? "Stopped at: " : j.state === "review_collected" ? "Reached: " : "Now: ") + list[idx][1];
+  strip.setAttribute("aria-label", label + " Stage " + Math.min(idx + 1, list.length) + " of " + list.length + ".");
+  const line = add(el("div", "now-line"), el("b", null, label), cur == null ? null : document.createTextNode(" · stage " + (idx + 1) + " of " + list.length + (since ? ", since " + hm(since) + " (" + when(since) + ")" : "")));
+  return add(el("div", "stages"), strip, line);
+}
+
+/* ---------- data ---------- */
+async function rpc(fn, args) {
+  if (DEMO) return demoRpc(fn, args);
+  const { data, error } = await sb.rpc(fn, args || {});
+  if (error) {
+    const m = error.message || "";
+    throw Object.assign(new Error(m), { owner: /owner only/.test(m), auth: /JWT|jwt|not authenticated|PGRST30[0-3]/.test(m) || error.code === "PGRST301" || error.status === 401 });
+  }
+  return data;
+}
+async function load() {
+  const g = gen;
+  try {
+    const t0 = Date.now(), snap = await rpc("control_room_snapshot");
+    if (g !== gen) return;                                          // signed out while this was in flight: discard
+    D = snap; fetchedAt = Date.now();
+    offset = Date.parse(D.server_now || D.generated_at) - (t0 + fetchedAt) / 2;
+    banner(""); render();
+  } catch (e) {
+    if (g !== gen) return;
+    if (e.owner) return authFail("This email isn't the owner of this network, so you've been signed out and the page was cleared.");
+    if (e.auth) return authFail("Your sign-in has expired, so the page was cleared. Sign in again to continue.");
+    banner("Couldn't reach the hub just now (" + e.message + "). The page keeps trying every minute.");
+  }
+}
+const soon = () => { clearTimeout(loadTimer); loadTimer = setTimeout(load, 350); };
+
+/* ---------- clearing owner data ---------- */
+function wipe(message) {
+  gen++; D = null; lastEvent = null; fetchedAt = null; filter = "all";
+  Object.keys(confirmFor).forEach(k => delete confirmFor[k]);
+  active = false; schedule(); clearTimeout(loadTimer);
+  if (channel && sb) sb.removeChannel(channel); channel = null; liveState = "connecting";
+  ["#needs", "#jobs", "#conn", "#usage", "#locks", "#runnersCard", "#submitArea"].forEach(q => $(q).replaceChildren());
+  $("#headline").textContent = "Signed out"; $("#subline").textContent = ""; $("#light").className = "light"; $("#light").textContent = "";
+  $("#live").replaceChildren(); banner(""); $("#toast").classList.remove("show"); $("#toast").textContent = "";
+  document.querySelectorAll(".tab").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === "all"));
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  $("#appView").hidden = true; $("#loginView").hidden = false; $("#loginMsg").textContent = message || "";
+}
+async function authFail(message) {
+  wipe(message);
+  if (sb) { try { await sb.auth.signOut(); } catch {} }               // also removes the stored session
+}
+
+/* ---------- live link: database events, with a once-a-minute fallback ---------- */
+async function goLive() {
+  if (DEMO) { liveState = "demo"; paintLive(); return; }
+  const g = gen, { data } = await sb.auth.getSession();
+  if (!data.session || g !== gen) return;
+  await sb.realtime.setAuth(data.session.access_token);
+  if (channel) await sb.removeChannel(channel);
+  channel = sb.channel("broker-control-room", { config: { private: true } })
+    .on("broadcast", { event: "broker_event" }, () => { lastEvent = Date.now(); soon(); })
+    .subscribe(st => { if (g !== gen) return; liveState = st === "SUBSCRIBED" ? "live" : st === "CLOSED" ? "off" : "retry"; schedule(); paintLive(); if (st === "SUBSCRIBED") soon(); });
+}
+function snapAge() { return fetchedAt ? (Date.now() - fetchedAt) / 1000 : null; }
+function paintLive() {
+  if (!D && liveState !== "connecting") return;
+  const a = snapAge(), stale = a != null && a > 120;
+  const map = { live: ["go", "Live"], retry: ["wait", "Reconnecting"], off: ["stop", "Not live"], connecting: ["", "Connecting"], demo: ["wait", "Preview"] }[liveState];
+  const txt = map[1] + (a == null ? "" : " · data " + (a < 45 ? "current" : ago(a).replace(" ago", " old"))) + (liveState === "live" && lastEvent ? " · last change " + hm(new Date(lastEvent + offset).toISOString()) : "");
+  $("#live").replaceChildren(el("span", "dot " + (stale && liveState !== "live" ? "stop" : map[0])), el("span", null, txt));
+}
+
+/* ---------- rendering ---------- */
+function render() {
+  if (!D) return;
+  const jobs = D.jobs || [], pend = jobs.filter(j => j.state === "local_pending_approval"), probs = jobs.filter(PROBLEM);
+  const tone = probs.length ? "attention" : pend.length ? "approval" : "good", n = pend.length + probs.length;
+  $("#light").className = "light " + tone; $("#light").textContent = n || "✓";
+  $("#headline").textContent = n === 0 ? "Nothing needs you. The broker is quiet." :
+    [pend.length && (pend.length === 1 ? "1 job to approve" : pend.length + " jobs to approve"),
+     probs.length && (probs.length === 1 ? "1 problem to look at" : probs.length + " problems to look at")].filter(Boolean).join(", ") + ".";
+  const run = jobs.find(j => j.state === "local_claimed"), rs = run && B_STAGES.find(x => x[0] === run.stage);
+  $("#subline").textContent = run ? "Running on the Mac now" + (rs ? ": " + rs[1].toLowerCase() + "." : ".") : "Jobs between Claude and ChatGPT, on your Mac, in the cloud and through the API.";
+  renderNeeds(pend, probs); renderJobs(); renderConn(); renderUsage(); renderSafety(); paintLive();
+}
+
+function actionButtons(j, kind) {
+  const box = el("div"); const c = confirmFor[j.uid];
+  if (c) {
+    const w = el("div", "confirm");
+    w.append(el("div", null, c.text));
+    const yes = el("button", "btn " + (c.danger ? "danger" : "primary"), c.yes), no = el("button", "btn", "Not now");
+    yes.onclick = () => act(c.action, j.uid, null, c.done); no.onclick = () => { delete confirmFor[j.uid]; render(); };
+    w.append(add(el("div", "row"), yes, no)); box.append(w); return box;
+  }
+  const r = el("div", "row");
+  if (kind === "approve") {
+    const a = el("button", "btn primary", "Approve"), x = el("button", "btn", "Reject");
+    a.onclick = () => { confirmFor[j.uid] = { action: "approve", yes: "Yes, approve it", text: "Approve this synthetic " + (j.template || "").replace("probe_", "") + " test? It uses the Mac runner's one allowed job when you run it.", done: "Approved. Run the runner on the Mac when you're ready." }; render(); };
+    x.onclick = () => { confirmFor[j.uid] = { action: "reject", yes: "Yes, reject it", danger: true, text: "Reject this job? It won't run.", done: "Rejected." }; render(); };
+    r.append(a, x);
+  } else if (kind === "cancel") {
+    const x = el("button", "btn", "Cancel job");
+    x.onclick = () => { confirmFor[j.uid] = { action: "cancel", yes: "Yes, cancel it", danger: true, text: "Cancel this job before the Mac takes it?", done: "Cancelled." }; render(); };
+    r.append(x);
+  } else if (kind === "review") {
+    const x = el("button", "btn", "Mark reviewed");
+    x.onclick = () => act("mark_reviewed", j.uid, null, "Marked reviewed. It stays in the list as history.");
+    r.append(x);
+  }
+  box.append(r); return box;
+}
+async function act(action, uid, runner, done) {
+  try { await rpc("control_room_action", { p_action: action, p_job: uid, p_runner: runner }); delete confirmFor[uid || "runner:" + runner]; toast(done); load(); }
+  catch (e) {
+    delete confirmFor[uid || "runner:" + runner];
+    if (e.owner) return authFail("This email isn't the owner of this network, so you've been signed out and the page was cleared.");
+    if (e.auth) return authFail("Your sign-in has expired, so the page was cleared. Sign in again to continue.");
+    toast("Not done: " + e.message); load();
+  }
+}
+
+function renderNeeds(pend, probs) {
+  const box = $("#needs"); box.replaceChildren();
+  if (!pend.length && !probs.length) { box.append(el("div", "empty", "Nothing to approve and no problems waiting.")); return; }
+  for (const j of pend) box.append(add(el("article", "need"), el("h3", null, j.title), el("p", null, "Created " + when(j.created_at) + ". " + j.explain.headline), actionButtons(j, "approve")));
+  for (const j of probs) box.append(add(el("article", "need attention"), add(el("div", "job-head"), el("h3", null, j.title), el("span", "route " + j.route, ROUTE[j.route][0])),
+    add(el("p", "why"), el("b", null, j.explain.headline)), j.explain.next ? el("p", "next", "Next: " + j.explain.next) : null,
+    add(el("div", "row"), jumpLink(j), actionButtons(j, "review"))));
+}
+function jumpLink(j) { const a = el("a", "btn", "See evidence"); a.href = "#job-" + j.uid.slice(0, 8);
+  a.onclick = e => { e.preventDefault(); const t = document.getElementById("job-" + j.uid.slice(0, 8)); if (t) { t.querySelector("details")?.setAttribute("open", ""); t.scrollIntoView({ behavior: "smooth" }); } }; return a; }
+
+function stepsFor(j) {
+  const ev = new Set((j.timeline || []).map(e => e.event)), bad = PROBLEM(j);
+  const s = j.route === "B"
+    ? [["Created", true], ["Approved", !!j.approved_at], ["On the Mac", ev.has("local_claimed")], ["Result", j.state === "local_done" || j.state === "local_failed"]]
+    : j.route === "A"
+    ? [["Queued", true], ["Started", (ev.has("dispatch_response") && j.state !== "dispatch_failed") || ev.has("review_seen") || ev.has("review_collected") || ev.has("verified")], ["Reviewed", ev.has("review_seen") || ev.has("review_collected")], ["Verified", ev.has("verified") || j.state === "done"]]
+    : [["Requested", true], ["Sent to the API", j.status !== "queued"], ["Answered", j.status === "done"], ["Recorded", !!j.done_at]];
+  let open = true;
+  return s.map(([n, d], i) => {
+    if (j.state === "local_failed" && i === 3) { open = false; return [n, "bad"]; }
+    if (d && open) return [n, "done"];
+    if (open) { open = false; const good = j.explain && j.explain.tone === "good"; return [n, bad || j.state === "local_cancelled" ? "bad" : good ? "" : "now"]; }
+    return [n, ""];
+  });
+}
+
+function kvList() { const kv = el("dl", "kv"); kv.row = (k, v, mono) => { if (v == null || v === "") return; kv.append(el("dt", null, k), el("dd", mono ? "mono" : null, v)); }; return kv; }
+function evidence(j) {
+  const ev = el("div", "ev"), r = j.result;
+  ev.append(el("div", "small", ROUTE[j.route][1]));
+  if (j.route === "B" && r) {
+    const kv = kvList();
+    kv.row("Outcome", { passed: "Passed", failed: "Failed", stopped: "Stopped early" }[r.outcome] || r.outcome);
+    if (r.checks_total != null) kv.row("Checks", r.checks_passed + " of " + r.checks_total + " passed" + (r.check_ids_sha256 ? ", full expected set" : ""));
+    kv.row("Stop reason", r.stopped_at);
+    kv.row("Probe", "v" + r.probe_version + ", " + r.mode);
+    kv.row("Results folder", r.run_id, true);
+    kv.row("Results hash", r.results_sha256 && r.results_sha256.slice(0, 16) + "…", true);
+    if (r.usage_before || r.usage_after) {
+      const u = (x, k) => x && x[k] ? x[k] + "%" : "–";
+      kv.row("Claude weekly", u(r.usage_before, "claude_weekly_pct") + " → " + u(r.usage_after, "claude_weekly_pct"));
+      kv.row("Codex", u(r.usage_before, "codex_pct") + " → " + u(r.usage_after, "codex_pct"));
+    }
+    ev.append(kv);
+    if (r.errors && r.errors.length) { ev.append(el("b", null, "What failed")); const ul = el("ul", "errs"); r.errors.forEach(x => ul.append(el("li", null, x))); ev.append(ul); }
+    const parts = [["Active time", r.active_seconds, ""], ["Waiting for you", r.input_wait_seconds, "w"], ["AI model time", r.model_seconds, "m"]].filter(p => p[1] != null);
+    if (parts.length) {
+      const max = Math.max(...parts.map(p => p[1]), 1), b = el("div", "bars");
+      parts.forEach(([n, v, c]) => { const i = el("i", c); i.style.width = Math.max(2, 100 * v / max) + "%"; b.append(add(el("div", "bar"), el("span", null, n), add(el("span"), i), el("span", null, secs(v)))); });
+      ev.append(b, el("div", "small", "Only active time counts towards the 20-minute limit. API-equivalent value " + (r.claude_equivalent_api_cost_usd != null ? money(r.claude_equivalent_api_cost_usd) : "–") + ", drawn from your subscription, not charged."));
+    }
+    if (r.results_sha256) { const cp = el("button", "btn", "Copy full results hash"); cp.onclick = async () => { try { await navigator.clipboard.writeText(r.results_sha256); toast("Copied."); } catch { toast("Copy isn't allowed here."); } }; ev.append(add(el("div", "row"), cp)); }
+  }
+  if (j.late_report) ev.append(add(el("div", "late"), el("b", null, "Arrived late, not accepted. "), document.createTextNode("Outcome " + j.late_report.outcome + ", received " + when(j.late_report.received_at) + ".")));
+  if (j.route === "A") {
+    const kv = kvList();
+    kv.row("Repository", j.repo, true);
+    if (j.pr && j.repo) { const a = el("a", null, "Pull request #" + j.pr); a.href = "https://github.com/" + j.repo + "/pull/" + j.pr; a.target = "_blank"; a.rel = "noopener"; kv.append(el("dt", null, "Pull request"), add(el("dd"), a)); }
+    kv.row("Commit", j.commit, true); kv.row("Verification", j.verify_detail); kv.row("Error", j.error);
+    ev.append(kv);
+    if (Array.isArray(j.findings) && j.findings.length) {
+      ev.append(el("b", null, "Codex findings (" + j.findings.length + ")"));
+      j.findings.forEach(f => { const d = add(el("div", "finding"), el("b", null, (f.severity ? f.severity + " · " : "") + (f.title || "Finding")), el("div", "mono", (f.path || "?") + ":" + (f.line || "?")));
+        if (f.url) { const a = el("a", null, "Open on GitHub"); a.href = f.url; a.target = "_blank"; a.rel = "noopener"; d.append(a); } ev.append(d); });
+    } else if (j.findings_state) ev.append(el("div", "small", "Findings: " + j.findings_state.replace(/_/g, " ") + "."));
+  }
+  if (j.route === "C") {
+    const kv = kvList();
+    kv.row("Model", j.model, true);
+    if (j.api_tokens) kv.row("Tokens", (j.api_tokens.in ?? "–") + " in, " + (j.api_tokens.out ?? "–") + " out");
+    kv.row("Cost", j.api_cost_usd != null ? money(j.api_cost_usd) + " (charged to the API account)" : null);
+    kv.row("Error", j.error);
+    ev.append(kv);
+  }
+  return ev;
+}
+
+function timeline(j) {
+  const ol = el("ol", "tl");
+  (j.timeline || []).forEach(e => {
+    const stage = e.event === "local_stage" && B_STAGES.find(x => x[0] === e.detail);
+    ol.append(add(el("li"), el("time", null, hm(e.at)), add(el("div"), el("span", null, stage ? "Stage: " + stage[1] : evName(e.event)), !stage && e.detail ? el("small", null, e.detail) : null)));
+  });
+  if (!ol.children.length) ol.append(add(el("li"), el("time", null, ""), el("div", "small", "No events yet.")));
+  return ol;
+}
+
+function renderJobs() {
+  const box = $("#jobs"); box.replaceChildren();
+  if (!D) return;
+  const list = (D.jobs || []).filter(j => filter === "all" || (filter === "problem" ? PROBLEM(j) : j.route === filter));
+  if (!list.length) { box.append(el("div", "empty", filter === "problem" ? "No problems." : "No jobs here yet.")); return; }
+  for (const j of list) {
+    const c = el("article", "job"); c.id = "job-" + j.uid.slice(0, 8);
+    const badge = el("span", "route " + j.route, ROUTE[j.route][0]); badge.title = ROUTE[j.route][1];
+    const head = add(el("div", "job-head"), el("h3", null, j.title), badge, el("span", "pill " + (j.explain.tone || ""), STATE[j.state] || STATE[j.status] || (j.state || j.status || "").replace(/_/g, " ")));
+    const st = el("div", "steps"); stepsFor(j).forEach(([n, s]) => st.append(el("div", "step " + s, n)));
+    let lease = null;
+    if (j.state === "local_claimed" && j.lease_until) { lease = el("div", "next"); lease.dataset.lease = j.lease_until; }
+    const meta = el("div", "small", "Created " + when(j.created_at) + (j.done_at ? " · finished " + when(j.done_at) : "") + (j.reviewed_at ? " · reviewed" : ""));
+    const btn = j.state === "local_pending_approval" ? actionButtons(j, "approve") : j.state === "local_queued" ? actionButtons(j, "cancel") : null;
+    add(c, head, add(el("div", "why"), el("b", null, j.explain.headline)), j.explain.next ? el("div", "next", "Next: " + j.explain.next) : null,
+      lease, st, execStages(j), meta, btn, add(el("details"), el("summary", null, "Evidence"), evidence(j)),
+      add(el("details"), el("summary", null, "Timeline (" + ((j.timeline || []).length) + ")"), timeline(j)));
+    box.append(c);
+  }
+  tickLeases();
+}
+function tickLeases() { document.querySelectorAll("[data-lease]").forEach(n => { const m = Math.round((Date.parse(n.dataset.lease) - now()) / 60000);
+  n.textContent = m > 0 ? "Time limit in " + m + " min. If no result comes by then, it is marked uncertain, not retried." : "Time limit reached; the next sweep marks it uncertain."; }); }
+
+/* Freshness: compare the age of each signal with how often it should arrive. */
+function freshness(at, every) {
+  const a = ageS(at);
+  if (a == null) return ["", "No run recorded yet."];
+  const r = a / every, label = r <= 1.5 ? "on time" : r <= 3 ? "late" : "stale";
+  return [r <= 1.5 ? "go" : r <= 3 ? "wait" : "stop", "Every " + Math.round(every / 60) + " min · last " + ago(a) + " · " + label + "."];
+}
+function tile(title, dot, big, line, extra) {
+  return add(el("div", "tile"), add(el("div", "t"), el("span", "dot " + dot), el("span", null, title)), big != null ? el("b", "big", big) : null, line ? el("div", "small", line) : null, extra || null);
+}
+function renderConn() {
+  const box = $("#conn"); box.replaceChildren();
+  if (!D) return;
+  const C = D.connections || {}, E = C.expected_every_seconds || { reconcile: 300, lease_sweep: 300 }, a = snapAge();
+  box.append(tile("Hub link", liveState === "live" ? "go" : liveState === "demo" ? "wait" : a != null && a > 120 ? "stop" : "wait", null,
+    (liveState === "live" ? "Live: changes arrive as they happen, plus a full check every 5 minutes. " : liveState === "demo" ? "Preview. " : "Not live: refreshing every minute. ") + "Data " + (a == null ? "not loaded." : a < 45 ? "current." : ago(a).replace(" ago", " old") + ".")));
+  for (const r of D.runners || []) box.append(tile("Mac runner · " + r.name, r.active ? (r.last_seen_at ? "go" : "") : "", null,
+    (r.active ? "Runs only when you start it · last seen " + when(r.last_seen_at) + ". " : "Revoked. ") + r.used + " of " + r.allowance + " job used."));
+  if (!(D.runners || []).length) box.append(tile("Mac runner", "", null, "Not registered yet."));
+  const rc = C.reconcile_last, f1 = rc ? (rc.status === "succeeded" ? freshness(rc.at, E.reconcile) : ["stop", "Last run failed " + when(rc.at) + "."]) : freshness(null);
+  box.append(tile("Cloud broker check", f1[0], null, f1[1]));
+  const ls = C.lease_sweep_last, f2 = ls ? (ls.status === "succeeded" ? freshness(ls.at, E.lease_sweep) : ["stop", "Last run failed " + when(ls.at) + "."]) : freshness(null);
+  box.append(tile("Time-limit sweep", f2[0], null, f2[1]));
+  const ra = C.route_a_last_dispatch; box.append(tile("Cloud routine start · A", ra ? (ra.http >= 200 && ra.http < 300 ? "go" : "stop") : "", null, ra ? "Last try " + when(ra.at) + ": " + (ra.http ? "HTTP " + ra.http : "no answer") + "." : "Never started."));
+  const U = D.usage || {}, lj = U.api_last_job;
+  box.append(tile("API worker · C", U.api_worker_enabled ? "go" : "", null, (U.api_worker_enabled ? "Switched on" : "Switched off") + (lj ? " · last API job " + when(lj.at) + (lj.model ? " (" + lj.model + ")" : "") : " · no API jobs yet") + "."));
+  box.append(tile("GitHub read access", C.github_token_present ? "go" : "wait", null, C.github_token_present ? "Read-only token stored." : "No read-only token in the Vault."));
+}
+function renderUsage() {
+  const box = $("#usage"); box.replaceChildren();
+  if (!D) return;
+  const U = D.usage || {}, lr = U.last_reading || {}, pct = (x, k) => x && x[k] ? x[k] + "%" : "–";
+  box.append(tile("Claude", U.claude_capacity === "ok" ? "go" : "stop", pct(lr.after, "claude_weekly_pct"), (U.claude_capacity === "ok" ? "Capacity normal. " : "Usage limit hit recently. ") + "Your reading, " + (lr.at ? when(lr.at) : "not taken yet") + "."));
+  box.append(tile("Codex", "", pct(lr.after, "codex_pct"), "Your last reading, typed on the Mac."));
+  box.append(tile("AI model time, 7 days", "", secs(U.model_seconds_7d), "Across runs on the Mac."));
+  box.append(tile("Subscription value, 7 days", "", money(U.api_equivalent_usd_7d), "What Mac runs would cost on the API. Not charged."));
+  const cap = U.api_cap_month_usd, spent = Number(U.api_spend_month_usd || 0);
+  box.append(tile("API spend this month · C", cap != null && spent >= cap ? "stop" : "go", money(spent), "Charged, Route C only" + (cap != null ? ", against a " + money(cap) + " monthly cap." : ".")));
+}
+function renderSafety() {
+  const L = $("#locks"); L.replaceChildren();
+  if (!D) return;
+  const S = D.safety || {}, U = D.usage || {};
+  [["Automatic approvals", S.automatic_approvals], ["Retries", S.retries], ["Production work", S.production_work], ["Paid spending from the Mac route", S.paid_spending_from_mac_route]]
+    .forEach(([n, v]) => L.append(add(el("li"), el("span", "lock", v ? "ON" : "Off"), el("span", null, n))));
+  L.append(add(el("li"), el("span", "lock", "Capped"), el("span", null, "API calls (Route C): " + (U.api_cap_month_usd != null ? money(U.api_cap_month_usd) + " a month" : "no cap recorded"))));
+  L.append(add(el("li"), el("span", "lock", "Fixed"), el("span", null, "Templates: " + (S.templates || []).map(t => t.replace("probe_", "")).join(", "))));
+  const box = $("#runnersCard"); box.replaceChildren(el("b", null, "Mac runner"));
+  const rs = D.runners || [];
+  if (!rs.length) box.append(el("p", "small", "No runner registered yet. After approval, run --new-token on the Mac and register the hash it prints."));
+  for (const r of rs) {
+    box.append(el("p", "small", r.name + " · " + (r.active ? "active" : "revoked") + " · " + r.used + " of " + r.allowance + " allowed job used · time limit " + r.lease_minutes + " min"));
+    if (!r.active) continue;
+    const k = "runner:" + r.name, c = confirmFor[k];
+    if (c) { const yes = el("button", "btn danger", "Yes, revoke it"), no = el("button", "btn", "Not now");
+      yes.onclick = () => act("revoke_runner", null, r.name, "Runner revoked. It can't take any more jobs."); no.onclick = () => { delete confirmFor[k]; render(); };
+      box.append(add(el("div", "confirm"), el("div", null, "Revoke " + r.name + "? It stops working at once; a new token is needed to use it again."), add(el("div", "row"), yes, no))); }
+    else { const b = el("button", "btn danger", "Revoke runner"); b.onclick = () => { confirmFor[k] = true; render(); }; box.append(add(el("div", "row"), b)); }
+  }
+}
+
+/* ---------- controls ---------- */
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => { filter = b.dataset.f; document.querySelectorAll(".tab").forEach(x => x.setAttribute("aria-pressed", x === b)); renderJobs(); });
+$("#submit").onclick = async () => {
+  const t = $("#tpl").value, b = $("#submit"); b.disabled = true;
+  try { await rpc("control_room_submit", { p_template: t }); toast("Job created. Approve it above when you're ready."); load(); }
+  catch (e) {
+    if (e.owner || e.auth) { b.disabled = false; return authFail(e.owner ? "This email isn't the owner of this network, so you've been signed out and the page was cleared." : "Your sign-in has expired, so the page was cleared. Sign in again to continue."); }
+    toast(/one at a time/.test(e.message) ? "A job is already waiting or running. One at a time." : "Not created: " + e.message);
+  }
+  b.disabled = false;
+};
+$("#refresh").onclick = load;
+document.addEventListener("visibilitychange", () => { if (!document.hidden && D) load(); });
+setInterval(() => { if (D) { tickLeases(); renderConn(); paintLive(); } }, 15000);
+
+/* ---------- sign-in, shared with index.html ---------- */
+function show(signedIn) { if (!signedIn) return wipe(""); active = true; $("#loginView").hidden = true; $("#appView").hidden = false; schedule(); load(); goLive(); }
+if (DEMO) { $("#demoNote").hidden = false; $("#signout").hidden = true; show(true); }
+else if (!sb) { $("#appView").hidden = false; banner("The page couldn't load its hub library. Check your connection and reload."); }
+else {
+  $("#loginForm").addEventListener("submit", async e => { e.preventDefault(); $("#loginMsg").textContent = "Sending…";
+    const { error } = await sb.auth.signInWithOtp({ email: $("#email").value.trim(), options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
+    $("#loginMsg").textContent = error ? "Couldn't send the link: " + error.message : "Check your email and open the link on this device."; });
+  $("#signout").onclick = () => authFail("Signed out. Nothing from the control room is left on this page.");
+  sb.auth.onAuthStateChange((ev, s) => {
+    if (ev === "TOKEN_REFRESHED" && s) sb.realtime.setAuth(s.access_token);
+    if (ev === "SIGNED_OUT" && D) wipe("Your session ended, so the page was cleared.");
+    if (ev === "SIGNED_IN" && $("#appView").hidden) show(true);
+  });
+  sb.auth.getSession().then(({ data }) => show(!!(data && data.session)));
+}
+
+/* ---------- preview only: buttons change local sample data, and an approved job plays through its stages ---------- */
+function demoRpc(fn, a) {
+  const S = DEMO, t = () => new Date().toISOString(), j = a && a.p_job && S.jobs.find(x => x.uid === a.p_job);
+  const ev = (x, e, d) => (x.timeline = x.timeline || []).push({ at: t(), event: e, detail: d || "owner" });
+  if (fn === "control_room_snapshot") { S.generated_at = S.server_now = t(); return JSON.parse(JSON.stringify(S)); }
+  if (fn === "control_room_submit") {
+    if (S.jobs.some(x => ["local_pending_approval", "local_queued", "local_claimed"].includes(x.state))) throw new Error("a local job is already waiting or running; one at a time");
+    const uid = crypto.randomUUID(); S.jobs.unshift({ uid, route: "B", title: "Synthetic Route B probe: " + a.p_template.replace("probe_", ""), template: a.p_template, state: "local_pending_approval", status: "queued", created_at: t(), explain: { headline: "Waiting for your approval.", next: "Approve or reject it here.", tone: "approval" }, timeline: [{ at: t(), event: "local_submitted", detail: "owner" }] }); return uid; }
+  if (fn === "control_room_action") {
+    if (a.p_action === "revoke_runner") { S.runners.forEach(r => { if (r.name === a.p_runner) r.active = false; }); return { ok: true }; }
+    if (a.p_action === "approve" && j.state === "local_pending_approval") { j.state = "local_queued"; j.approved_at = t(); j.explain = { headline: "Approved. Waiting for you to run the runner on the Mac.", next: "On the Mac: python3 broker_runner.py", tone: "neutral" }; ev(j, "local_approved"); demoPlay(j); }
+    else if ((a.p_action === "reject" || a.p_action === "cancel") && ["local_pending_approval", "local_queued"].includes(j.state)) { j.state = "local_cancelled"; j.status = "blocked"; j.explain = { headline: "Cancelled by you before it ran.", next: null, tone: "neutral" }; ev(j, "local_cancelled"); }
+    else if (a.p_action === "mark_reviewed") { j.reviewed_at = t(); j.explain = Object.assign({}, j.explain, { tone: "neutral" }); ev(j, "reviewed"); }
+    else throw new Error("cannot " + a.p_action + " a job that is " + j.state);
+    return { ok: true };
+  }
+}
+function demoPlay(j) {
+  const S = DEMO, steps = B_STAGES.map(x => x[0]);
+  let i = -1;
+  const tick = () => {
+    const at = new Date().toISOString();
+    if (i === -1) { Object.assign(j, { state: "local_claimed", status: "running", started_at: at, lease_until: new Date(Date.now() + 30 * 60000).toISOString(), explain: { headline: "Running on the Mac now.", next: "Answer the usage questions in the Mac terminal.", tone: "neutral" } }); j.timeline.push({ at, event: "local_claimed", detail: "mac-route-b" }); S.runners[0].used = 1; S.runners[0].last_seen_at = at; }
+    else if (i < steps.length) { j.stage = steps[i]; j.stage_at = at; j.timeline.push({ at, event: "local_stage", detail: steps[i] }); }
+    else { Object.assign(j, { state: "local_done", status: "done", done_at: at, lease_until: null, verify: "passed", explain: { headline: "Finished and every deterministic check passed.", next: null, tone: "good" },
+      result: { probe_version: "3.6", mode: "general", run_id: "job-" + j.uid, outcome: "passed", checks_passed: 36, checks_total: 36, check_ids_sha256: "cc185b64458a10bd776c3efb4da8d0deaed3815e8a7e2b516bb857dfd2120414", active_seconds: 44.0, input_wait_seconds: 61.2, model_seconds: 20.1, claude_equivalent_api_cost_usd: 0.19, usage_before: { claude_weekly_pct: "4", codex_pct: "46" }, usage_after: { claude_weekly_pct: "5", codex_pct: "46" }, results_sha256: "7a51c2e0b9d84f3a6e1d0c9b8a7f6e5d4c3b2a19087f6e5d4c3b2a1908f7e6d5" } });
+      j.timeline.push({ at, event: "local_reported", detail: "passed" }); lastEvent = Date.now(); load(); return; }
+    i++; lastEvent = Date.now(); load(); setTimeout(tick, 2500);
+  };
+  setTimeout(tick, 2500);
+}
+}
+</script>
+</body>
+</html>
