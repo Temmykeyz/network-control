@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Control room</title>
+<meta name="claude:search" content="Phone-first project control room: start a project, answer the interviewer's questions, see projects in progress and completed, with an advanced view for jobs and routes.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<style>
+/* Same look and sign-in as index.html and broker.html. */
+:root{
+  --bg:#f3f4f7;--panel:#fff;--ink:#151a24;--muted:#5d6577;--line:#dde1ea;--accent:#2f5bd8;--accent-ink:#fff;--soft:#eaf0ff;
+  --go:#1f8a4c;--wait:#c77700;--stop:#c8352b;--go-soft:#e3f4ea;--wait-soft:#fff1dc;--stop-soft:#fde7e5;
+  --display:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;--body:"IBM Plex Sans",system-ui,-apple-system,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#10131a;--panel:#181c26;--ink:#e9ecf3;--muted:#a2a9b8;--line:#2a3040;--accent:#7c9cff;--accent-ink:#0d1220;--soft:#1d2740;
+  --go:#4cc47f;--wait:#f0a43a;--stop:#ff6b5e;--go-soft:#16281f;--wait-soft:#2c2213;--stop-soft:#2e1816;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--body);overflow-x:clip}
+.wrap{max-width:720px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-right,0px)) 72px max(16px,env(safe-area-inset-left,0px));display:grid;gap:18px}
+header{display:flex;gap:10px;align-items:center;justify-content:space-between}
+h1{font:800 clamp(24px,6vw,32px)/1.1 var(--display);margin:0}
+h2{font:600 21px/1.2 var(--display);margin:0}
+h3{font:600 17px/1.3 var(--body);margin:0}
+p{margin:0}
+.small{font-size:13px;color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.stack{display:grid;gap:10px}
+.btn{font:inherit;font-weight:500;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:10px;padding:9px 14px;cursor:pointer;min-height:44px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn:hover{border-color:var(--accent)}.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.danger{color:var(--stop);border-color:color-mix(in srgb,var(--stop) 40%,var(--line))}.btn:disabled{opacity:.5;cursor:default}
+.btn.link{border:0;background:none;color:var(--accent);padding:9px 4px}
+.btn:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.home{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{display:grid;gap:4px;align-content:start;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;min-height:118px;cursor:pointer;font:inherit;color:inherit}
+.tile:hover{border-color:var(--accent)}.tile b{font:600 19px/1.2 var(--display)}.tile .n{font:800 30px/1 var(--display)}
+.tile.hot{border-color:var(--wait);background:var(--wait-soft)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px}
+.empty{background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:16px;color:var(--muted)}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;white-space:nowrap;background:var(--soft);color:var(--ink)}
+.pill.good{background:var(--go-soft);color:var(--go)}.pill.bad{background:var(--stop-soft);color:var(--stop)}.pill.wait{background:var(--wait-soft);color:var(--wait)}
+label{font-weight:500}
+input[type=text],input[type=email],textarea{font:inherit;width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel);color:var(--ink)}
+textarea{min-height:90px;resize:vertical}
+.q{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:8px}
+.q:first-of-type{border-top:0;padding-top:0}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink);border-radius:99px;padding:6px 12px;min-height:36px;cursor:pointer}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.seg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.note{border-left:3px solid var(--accent);padding:2px 0 2px 10px}
+.note.challenge{border-color:var(--wait)}.note.idea{border-color:var(--go)}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500}
+.reg{display:grid;gap:6px;margin:0;padding:0;list-style:none}.reg li{display:grid;gap:2px}
+.mono{font-family:var(--mono);font-size:13px}
+.res{display:grid;gap:4px;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px}
+.res label{display:flex;gap:8px;align-items:flex-start;font-weight:400;min-height:36px}
+.res input{margin-top:5px;width:18px;height:18px}
+.banner{background:var(--stop-soft);color:var(--stop);border-radius:10px;padding:10px 12px}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(140%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;max-width:calc(100vw - 32px)}
+.toast.show{transform:translateX(-50%);opacity:1}
+@media (max-width:380px){.home{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<script>window.HUB = { url: "https://uamzubizuicvnpqozlla.supabase.co", key: "sb_publishable_ljpn2vfXf4rSdMWdi_kkwQ_md7e9hQR" };</script>
+<div class="wrap">
+  <section id="loginView" class="card" hidden>
+    <h1>Control room</h1>
+    <form id="loginForm" class="stack">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="email" required>
+      <button class="btn primary" type="submit">Email me a sign-in link</button>
+      <p id="loginMsg" class="small" role="status"></p>
+    </form>
+  </section>
+  <main id="appView" class="stack" hidden>
+    <header>
+      <button class="btn link" id="back" hidden>← Home</button>
+      <h1 id="title">Control room</h1>
+      <button class="btn" id="signout">Sign out</button>
+    </header>
+    <p id="demoNote" class="small" hidden>Preview with sample data. Nothing here reaches the hub.</p>
+    <div id="banner" class="banner" role="alert" hidden></div>
+    <p id="fresh" class="small" aria-live="polite"></p>
+    <div id="view"></div>
+    <details id="advanced">
+      <summary>Advanced view</summary>
+      <div class="stack small">
+        <p>Jobs, routes, runner stages, timelines and evidence are on the broker page.</p>
+        <p><a class="btn" href="broker.html">Open the broker page</a> <a class="btn" href="index.html">Open decisions and agents</a></p>
+        <div id="advancedDetail"></div>
+      </div>
+    </details>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script>
+{
+const H = window.HUB, DEMO = window.CONTROL_DEMO || null, $ = s => document.querySelector(s);
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const add = (p, ...k) => { k.forEach(c => c != null && p.append(c)); return p; };
+const btn = (label, cls, fn) => { const b = el("button", "btn" + (cls ? " " + cls : ""), label); b.type = "button"; if (fn) b.onclick = fn; return b; };
+const sb = !DEMO && window.supabase ? supabase.createClient(H.url, H.key, { auth: { persistSession: true, detectSessionInUrl: true, flowType: "implicit" } }) : null;
+
+let D = null, gen = 0, active = false, channel = null, live = false, refreshTimer = null, refreshEvery = 0, soonTimer = null, fetchedAt = null;
+const drafts = {};          // answers being typed, kept across refreshes, cleared on sign-out
+const confirmStop = {};
+const STATE = { interviewing: ["Interviewer working", "wait"], awaiting_owner: ["Needs you", "wait"],
+  ready_for_research: ["Discovery done, awaiting research", "good"], stopped: ["Stopped", "bad"] };
+const STAGE = { preflight: "checking Codex sign-in", codex_review: "Codex is thinking", checks: "checking the questions", reporting: "sending to the hub" };
+const KIND = { fact: "Fact", decision: "Decision", answer: "Earlier answer", file: "Document" };
+
+function schedule() {                     /* the only owner of the refresh timer */
+  const want = !active || DEMO ? 0 : live ? 300000 : 60000;
+  if (want === refreshEvery) return;
+  clearInterval(refreshTimer); refreshTimer = null; refreshEvery = want;
+  if (want) refreshTimer = setInterval(() => { if (!document.hidden) load(); }, want);
+}
+function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
+function banner(t) { $("#banner").hidden = !t; $("#banner").textContent = t || ""; }
+const ago = t => { const s = Math.max(0, (Date.now() - Date.parse(t)) / 1000); return s < 45 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " days ago"; };
+
+async function rpc(fn, args) {
+  if (DEMO) return DEMO.rpc(fn, args || {});
+  const { data, error } = await sb.rpc(fn, args || {});
+  if (error) {
+    const m = error.message || "";
+    throw Object.assign(new Error(m), { owner: /owner only/.test(m), auth: /JWT|jwt|not authenticated|PGRST30[0-3]/.test(m) || error.status === 401 });
+  }
+  return data;
+}
+async function load() {
+  const g = gen;
+  try {
+    const snap = await rpc("control_room_projects");
+    if (g !== gen) return;
+    D = snap; fetchedAt = Date.now(); banner(""); render();
+  } catch (e) {
+    if (g !== gen) return;
+    if (e.owner) return authFail("This email isn't the owner of this network, so you've been signed out and the page was cleared.");
+    if (e.auth) return authFail("Your sign-in has expired, so the page was cleared. Sign in again to continue.");
+    banner("Couldn't reach the hub just now (" + e.message + "). The page keeps trying every minute.");
+  }
+}
+const soon = () => { clearTimeout(soonTimer); soonTimer = setTimeout(load, 350); };
+async function act(fn, args, done) {
+  try { const r = await rpc(fn, args); if (done) toast(done); await load(); return r; }
+  catch (e) { if (e.owner || e.auth) return authFail("Signed out: " + e.message); toast("Not done: " + e.message); return null; }
+}
+
+/* ---------- clearing owner data ---------- */
+function wipe(message) {
+  gen++; D = null; fetchedAt = null; active = false; schedule(); clearTimeout(soonTimer);
+  Object.keys(drafts).forEach(k => delete drafts[k]); Object.keys(confirmStop).forEach(k => delete confirmStop[k]);
+  if (channel && sb) sb.removeChannel(channel); channel = null; live = false;
+  $("#view").replaceChildren(); $("#advancedDetail").replaceChildren(); $("#fresh").textContent = ""; banner("");
+  $("#toast").classList.remove("show"); $("#toast").textContent = ""; $("#advanced").open = false;
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  $("#appView").hidden = true; $("#loginView").hidden = false; $("#loginMsg").textContent = message || "";
+}
+async function authFail(message) { wipe(message); if (sb) { try { await sb.auth.signOut(); } catch {} } }
+
+async function goLive() {
+  if (DEMO) return;
+  const g = gen, { data } = await sb.auth.getSession();
+  if (!data.session || g !== gen) return;
+  await sb.realtime.setAuth(data.session.access_token);
+  if (channel) await sb.removeChannel(channel);
+  channel = sb.channel("broker-control-room", { config: { private: true } })
+    .on("broadcast", { event: "broker_event" }, soon)
+    .subscribe(st => { if (g !== gen) return; live = st === "SUBSCRIBED"; schedule(); if (live) soon(); });
+}
+
+/* ---------- derived lists ---------- */
+const P = () => (D && D.projects) || [];
+const needsMe = p => p.state === "awaiting_owner" || (p.turn && p.turn.state === "requested" && ["local_uncertain", "local_failed"].includes(p.turn.job_state));
+const inProgress = p => p.state === "interviewing" || p.state === "awaiting_owner" || p.state === "ready_for_research";
+const completed = p => p.state === "stopped";       // nothing is delivered yet in Phase 1; research comes next
+
+/* ---------- routing ---------- */
+function go(h) { location.hash = h; }
+window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+function render() {
+  if (!D) return;
+  $("#fresh").textContent = "Updated " + ago(new Date(fetchedAt).toISOString()) + (DEMO ? "" : live ? " · live" : " · checking every minute") +
+    (D.synthetic_only ? " · test mode: synthetic projects only" : "");
+  const h = location.hash.slice(1), v = $("#view");
+  $("#back").hidden = !h;
+  const [page, arg] = h.split("/");
+  const draw = { new: viewNew, attention: viewAttention, progress: () => viewList("progress"), done: () => viewList("done"), p: () => viewProject(arg) }[page] || viewHome;
+  if (page === "new" && v.dataset.page === "new") return;        // never wipe a form being filled in
+  const typing = document.activeElement && v.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName);
+  if (typing && v.dataset.page === (page || "home")) { v.dataset.stale = "1"; return; }   // redraw after you leave the field
+  v.dataset.stale = "";
+  v.dataset.page = page || "home";
+  v.replaceChildren(draw());
+  renderAdvanced(page === "p" ? P().find(x => x.uid === arg) : null);
+}
+$("#back").onclick = () => go("");
+$("#view").addEventListener("focusout", () => setTimeout(() => { const v = $("#view");
+  if (v.dataset.stale && !(document.activeElement && v.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName))) render(); }, 0));
+
+function viewHome() {
+  $("#title").textContent = "Control room";
+  const need = P().filter(needsMe).length + ((D.other_questions_waiting || 0) > 0 ? 1 : 0);
+  const tile = (h, label, n, sub, hot) => { const b = el("button", "tile" + (hot ? " hot" : "")); b.type = "button"; b.onclick = () => go(h);
+    return add(b, el("b", null, label), n == null ? null : el("span", "n", String(n)), el("span", "small", sub)); };
+  return add(el("div", "home"),
+    tile("new", "New Project", null, "Describe an idea; the interviewer takes it from there."),
+    tile("attention", "Needs My Attention", need, need ? "Questions and decisions waiting." : "Nothing waiting.", need > 0),
+    tile("progress", "Projects in Progress", P().filter(inProgress).length, "Where each one is now."),
+    tile("done", "Completed Projects", P().filter(completed).length, "Delivered, or stopped by you."));
+}
+
+/* ---------- New Project ---------- */
+function viewNew() {
+  $("#title").textContent = "New Project";
+  const chosen = new Map();
+  const f = el("form", "card");
+  const ti = el("input"); ti.type = "text"; ti.id = "npTitle"; ti.maxLength = 120; ti.required = true;
+  const idea = el("textarea"); idea.id = "npIdea"; idea.maxLength = 4000; idea.required = true; idea.placeholder = "What do you want, who is it for, and why now? Rough is fine.";
+  const lt = el("label", null, "Name"); lt.htmlFor = "npTitle";
+  const li = el("label", null, "Your idea"); li.htmlFor = "npIdea";
+  const search = el("input"); search.type = "text"; search.id = "npSearch"; search.placeholder = "Search facts, decisions, earlier answers, documents";
+  const ls = el("label", null, "Background the interviewer may read (optional)"); ls.htmlFor = "npSearch";
+  const results = el("div", "res"); results.hidden = true;
+  const picked = el("ul", "reg small");
+  const drawPicked = () => { picked.replaceChildren(...[...chosen.values()].map(c => add(el("li"), el("span", null, KIND[c.kind] + ": " + c.label)))); };
+  const why = el("p", "small", "Only what you tick here is shared with the interviewer, read-only. Nothing else from the hub is included, and anything that looks like a password or key is never offered.");
+  let st;
+  search.oninput = () => { clearTimeout(st); const v = search.value.trim(); if (v.length < 2) { results.hidden = true; return; }
+    st = setTimeout(async () => {
+      try { const r = await rpc("control_room_context_search", { p_query: v }); results.replaceChildren(); let n = 0;
+        for (const k of ["fact", "decision", "answer", "file"]) for (const c of r[k] || []) { n++;
+          const id = k + ":" + c.ref, cb = el("input"); cb.type = "checkbox"; cb.checked = chosen.has(id);
+          cb.onchange = () => { if (cb.checked) chosen.set(id, { kind: k, ref: c.ref, label: c.label }); else chosen.delete(id); drawPicked(); };
+          results.append(add(el("label"), cb, add(el("span"), el("b", null, KIND[k] + " · "), document.createTextNode(c.label), el("span", "small", " (" + (c.group || "") + ")")))); }
+        if (!n) results.append(el("p", "small", "Nothing matches."));
+        results.hidden = false; } catch (e) { toast("Search failed: " + e.message); } }, 300); };
+  const testMode = D && D.synthetic_only;
+  if (testMode) { ls.hidden = true; search.hidden = true; why.textContent = "Test mode: synthetic projects only. No background from the hub is shared, so use made-up details."; }
+  const go1 = btn("Start the interview", "primary"); go1.type = "submit";
+  const msg = el("p", "small"); msg.setAttribute("role", "status");
+  f.onsubmit = async e => { e.preventDefault(); go1.disabled = true; msg.textContent = "Creating…";
+    try { const uid = await rpc("control_room_new_project", { p_title: ti.value, p_idea: idea.value,
+        p_context: [...chosen.values()].map(c => ({ kind: c.kind, ref: c.ref })) });
+      msg.textContent = ""; $("#view").dataset.page = ""; toast("Started. The interviewer's first questions will appear in Needs My Attention.");
+      await load(); go("p/" + uid); }
+    catch (err) { msg.textContent = "Not created: " + err.message; go1.disabled = false; } };
+  return add(f, lt, ti, li, idea, ls, search, why, results, picked, go1, msg);
+}
+
+/* ---------- Needs My Attention ---------- */
+function viewAttention() {
+  $("#title").textContent = "Needs My Attention";
+  const box = el("div", "stack");
+  const list = P().filter(needsMe);
+  list.forEach(p => box.append(turnCard(p)));
+  if (D.other_questions_waiting) box.append(add(el("div", "card"), el("h3", null, D.other_questions_waiting + " other decision" + (D.other_questions_waiting > 1 ? "s" : "") + " from your agents"),
+    add(el("p"), el("a", "btn", "Answer them on the decisions page"))));
+  box.querySelectorAll("a.btn").forEach(a => { if (!a.href) a.href = "index.html"; });
+  if (!box.children.length) box.append(el("p", "empty", "Nothing needs you right now."));
+  return box;
+}
+function turnCard(p) {
+  const c = el("section", "card"), t = p.turn || {}, pl = t.payload || {};
+  c.append(add(el("div", "row"), el("h3", null, p.title), el("span", "pill wait", "Turn " + (t.no || p.turns))));
+  if (t.state === "refused" || (t.state === "requested" && ["local_uncertain", "local_failed"].includes(t.job_state))) {
+    c.append(el("p", null, "This turn didn't produce questions: " + (t.refused || t.error || "the Mac didn't report in time") + "."));
+    c.append(el("p", "small", "Nothing is retried automatically."));
+    c.append(add(el("div", "row"), btn("Try another turn", "primary", () => act("control_room_project_action", { p_project: p.uid, p_action: "continue" }, "Another turn is queued.")),
+      stopBtn(p)));
+    return c;
+  }
+  if (t.state === "waiting_owner" && pl.done) {
+    c.append(el("p", null, "The interviewer has no more consequential questions: " + (pl.done_reason || "") ));
+    notes(c, pl);
+    const fin = btn("Finish discovery", "primary", async () => {
+      if (!(await act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: [], p_continue: false }))) return;
+      const r = await act("control_room_project_action", { p_project: p.uid, p_action: "finish" }, "Discovery finished.");
+      if (r && (r.open_high_consequence || r.unconfirmed_suggestions)) toast((r.open_high_consequence || 0) + " important question(s) still open and " + (r.unconfirmed_suggestions || 0) + " suggestion(s) unconfirmed; they stay visible, never filled in."); });
+    c.append(add(el("div", "row"), fin, btn("Keep going anyway", null, () => act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: [], p_continue: true }, "Another turn is queued."))));
+    return c;
+  }
+  if (t.state !== "waiting_owner") {
+    c.append(el("p", "small", "Nothing to answer yet: " + (STAGE[t.stage] || "waiting for your Mac to run the turn") + "."));
+    return c;
+  }
+  notes(c, pl);
+  suggestions(c, p);
+  const key = p.uid + "/" + t.no, dr = drafts[key] = drafts[key] || {};
+  (pl.questions || []).forEach(q => {
+    const d = dr[q.id] = dr[q.id] || { kind: "answer", text: "" };
+    const box = el("div", "q");
+    box.append(add(el("div", "row"), el("span", "pill" + (q.consequence === "high" ? " bad" : ""), q.consequence === "high" ? "Important" : "Useful")),
+      el("h3", null, q.question));
+    box.append(add(el("details"), el("summary", null, "Why this matters"), add(el("div", "stack small"),
+      el("p", null, q.why), el("p", null, "If this is wrong: " + q.risk_if_wrong), el("p", null, "It tests the assumption: " + q.tests_assumption))));
+    const seg = el("div", "seg"), body = el("div", "stack");
+    const opts = [["answer", "Answer"], ["assume", "Use assumption"], ["skip", "Skip"]].filter(o => o[0] !== "assume" || q.proposed_assumption);
+    seg.style.gridTemplateColumns = "repeat(" + opts.length + ",1fr)";
+    const drawBody = () => {
+      seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === d.kind));
+      body.replaceChildren();
+      if (d.kind === "answer") {
+        const ta = el("textarea"); ta.maxLength = 600; ta.value = d.text; ta.setAttribute("aria-label", "Your answer to: " + q.question);
+        ta.oninput = () => { d.text = ta.value; };
+        const chips = el("div", "chips");
+        (q.suggested_answers || []).forEach(s => { const ch = el("button", "chip", s); ch.type = "button"; ch.onclick = () => { ta.value = d.text = s; ta.focus(); }; chips.append(ch); });
+        add(body, chips, ta);
+      } else if (d.kind === "assume") {
+        add(body, el("p", "note", "Assume: " + q.proposed_assumption), el("p", "small", "Risk if that's wrong: " + q.risk_if_wrong));
+      } else body.append(el("p", "small", "Skipped questions stay open and visible; nothing is filled in for you."));
+    };
+    opts.forEach(([k, label]) => { const b = btn(label); b.dataset.k = k; b.onclick = () => { d.kind = k; drawBody(); }; seg.append(b); });
+    drawBody();
+    add(box, seg, body);
+    c.append(box);
+  });
+  const msg = el("p", "small"); msg.setAttribute("role", "status");
+  const send = async cont => {
+    const ans = (pl.questions || []).map(q => { const d = dr[q.id]; return { qid: q.id, kind: d.kind, text: d.kind === "answer" ? d.text.trim() : null }; });
+    const blank = ans.find(a => a.kind === "answer" && !a.text);
+    if (blank) { msg.textContent = "Question " + blank.qid.slice(1) + " has no answer yet: type one, use the assumption, or skip it."; return; }
+    const r = await act("control_room_answer_turn", { p_project: p.uid, p_turn: t.no, p_answers: ans, p_continue: cont },
+      cont ? "Sent. The next questions will appear here." : "Saved. The interview is paused.");
+    if (r) delete drafts[key];
+  };
+  c.append(add(el("div", "row"), btn("Send and continue", "primary", () => send(true)), btn("Send and pause", null, () => send(false))), msg);
+  return c;
+}
+function notes(c, pl) {
+  (pl.challenges || []).forEach(x => c.append(add(el("div", "note challenge"), el("b", null, "Challenge: "), document.createTextNode(x.assumption + " "), el("span", "small", x.reason))));
+  (pl.ideas || []).forEach(x => c.append(add(el("div", "note idea"), el("b", null, "Idea: "), document.createTextNode(x.idea + " "), el("span", "small", x.why))));
+}
+function suggestions(c, p) {
+  const sug = (p.requirements || []).filter(r => r.status === "suggested");
+  if (!sug.length) return;
+  c.append(el("h3", null, "From your background, please check"));
+  sug.forEach(r => c.append(add(el("div", "note"), el("p", null, r.statement),
+    el("p", "small", "Suggested from " + r.context_ref + " as you approved it (" + r.context_sha256 + "). Not a requirement until you confirm."),
+    add(el("div", "row"), btn("Confirm", null, () => act("control_room_review_suggestion", { p_project: p.uid, p_key: r.key, p_accept: true }, "Confirmed.")),
+      btn("Not right", null, () => act("control_room_review_suggestion", { p_project: p.uid, p_key: r.key, p_accept: false }, "Marked as open; the interviewer may ask about it."))))));
+}
+function stopBtn(p) {
+  const b = btn(confirmStop[p.uid] ? "Tap again to stop" : "Stop project", "danger", () => {
+    if (!confirmStop[p.uid]) { confirmStop[p.uid] = 1; render(); return; }
+    delete confirmStop[p.uid]; act("control_room_project_action", { p_project: p.uid, p_action: "stop" }, "Project stopped.");
+  });
+  return b;
+}
+
+/* ---------- lists and detail ---------- */
+function summaryLine(p) {
+  const c = p.counts || {}, t = p.turn || {};
+  let now = STATE[p.state][0];
+  if (p.state === "interviewing") now = t.stage ? "Turn " + t.no + ": " + STAGE[t.stage] : t.job_state === "local_queued" ? "Turn " + t.no + ": waiting for your Mac" : "Turn " + t.no;
+  return now + " · " + (c.confirmed || 0) + " confirmed, " + (c.assumed || 0) + " assumed, " + (c.open || 0) + " open" + (c.suggested ? ", " + c.suggested + " to check" : "");
+}
+function viewList(which) {
+  $("#title").textContent = which === "done" ? "Completed Projects" : "Projects in Progress";
+  const list = P().filter(which === "done" ? completed : inProgress), box = el("div", "stack");
+  list.forEach(p => { const b = el("button", "tile"); b.type = "button"; b.style.minHeight = "0"; b.onclick = () => go("p/" + p.uid);
+    box.append(add(b, add(el("div", "row"), el("b", null, p.title), el("span", "pill " + STATE[p.state][1], STATE[p.state][0])),
+      el("span", "small", summaryLine(p)), el("span", "small", "Updated " + ago(p.updated_at)))); });
+  if (!list.length) box.append(el("p", "empty", which === "done" ? "Nothing completed or stopped yet." : "No projects running. Start one with New Project."));
+  return box;
+}
+function viewProject(uid) {
+  const p = P().find(x => x.uid === uid);
+  if (!p) { $("#title").textContent = "Project"; return el("p", "empty", "That project isn't here."); }
+  $("#title").textContent = p.title;
+  const box = el("div", "stack");
+  box.append(add(el("div", "card"), add(el("div", "row"), el("span", "pill " + STATE[p.state][1], STATE[p.state][0]), el("span", "small", summaryLine(p))),
+    el("p", null, p.idea)));
+  if (needsMe(p)) box.append(turnCard(p));
+  const groups = [["confirmed", "Confirmed"], ["assumed", "Assumed with your approval"], ["suggested", "Suggested from your background, not yet confirmed"], ["open", "Still open"]];
+  const reg = el("div", "card");
+  reg.append(el("h2", null, "Requirements"));
+  groups.forEach(([s, label]) => { const items = (p.requirements || []).filter(r => r.status === s); if (!items.length) return;
+    reg.append(el("h3", null, label + " (" + items.length + ")"));
+    reg.append(add(el("ul", "reg"), ...items.map(r => add(el("li"), el("span", null, r.statement),
+      el("span", "small", (r.source === "context" ? "From " + r.context_ref + " as approved (" + r.context_sha256 + ") · " : r.source === "owner" ? "Your answer · " : "") +
+        (r.risk ? "Risk if wrong: " + r.risk + " · " : "") + (r.consequence === "high" ? "Important" : "Useful")))))); });
+  if (!(p.requirements || []).length) reg.append(el("p", "small", "Nothing yet. The first turn adds questions here."));
+  box.append(reg);
+  if ((p.context || []).length) box.append(add(el("div", "card"), el("h2", null, "Background you shared"),
+    add(el("ul", "reg small"), ...p.context.map(c => el("li", null, c.id + " · " + KIND[c.kind] + ": " + c.ref)))));
+  if (inProgress(p)) box.append(add(el("div", "row"),
+    p.state === "awaiting_owner" && (!p.turn || p.turn.state === "answered") ? btn("Finish discovery", "primary", () => act("control_room_project_action", { p_project: p.uid, p_action: "finish" }, "Discovery finished.")) : null,
+    p.state === "awaiting_owner" && p.turn && p.turn.state === "answered" ? btn("Continue the interview", null, () => act("control_room_project_action", { p_project: p.uid, p_action: "continue" }, "Another turn is queued.")) : null,
+    stopBtn(p)));
+  return box;
+}
+function renderAdvanced(p) {
+  const a = $("#advancedDetail"); a.replaceChildren();
+  if (!p || !p.turn) return;
+  a.append(el("p", "mono", "project " + p.uid + " · turn " + p.turn.no + " · turn " + p.turn.state + " · job " + (p.turn.job_state || "–") + (p.turn.stage ? " · stage " + p.turn.stage : "")));
+}
+
+/* ---------- sign-in, shared with index.html and broker.html ---------- */
+function show(signedIn) { if (!signedIn) return wipe(""); active = true; $("#loginView").hidden = true; $("#appView").hidden = false; schedule(); load(); goLive(); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && D) load(); });
+setInterval(() => { if (D && $("#view").dataset.page !== "new") $("#fresh").textContent = "Updated " + ago(new Date(fetchedAt).toISOString()) + (DEMO ? "" : live ? " · live" : " · checking every minute") + (D.synthetic_only ? " · test mode: synthetic projects only" : ""); }, 15000);
+$("#signout").onclick = () => authFail("Signed out. Nothing from the control room is left on this page.");
+if (DEMO) { $("#demoNote").hidden = false; show(true); }
+else if (!sb) { $("#appView").hidden = false; banner("The page couldn't load its hub library. Check your connection and reload."); }
+else {
+  $("#loginForm").addEventListener("submit", async e => { e.preventDefault(); $("#loginMsg").textContent = "Sending…";
+    const { error } = await sb.auth.signInWithOtp({ email: $("#email").value.trim(), options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
+    $("#loginMsg").textContent = error ? "Couldn't send the link: " + error.message : "Check your email and open the link on this device."; });
+  sb.auth.onAuthStateChange((ev, s) => {
+    if (ev === "TOKEN_REFRESHED" && s) sb.realtime.setAuth(s.access_token);
+    if (ev === "SIGNED_OUT" && D) wipe("Your session ended, so the page was cleared.");
+    if (ev === "SIGNED_IN" && $("#appView").hidden) show(true);
+  });
+  sb.auth.getSession().then(({ data }) => show(!!(data && data.session)));
+}
+}
+</script>
+</body>
+</html>
