@@ -107,6 +107,7 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
   </main>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="control-room-tools.js"></script>
 <script>
 {
 const H = window.HUB, DEMO = window.CONTROL_DEMO || null, $ = s => document.querySelector(s);
@@ -279,7 +280,7 @@ function render() {
   const h = location.hash.slice(1), v = $("#view");
   $("#back").hidden = !h;
   const [page, arg] = h.split("/");
-  const draw = { new: viewNew, attention: viewAttention, progress: () => viewList("progress"), done: () => viewList("done"), mac: viewMac, p: () => viewProject(arg) }[page] || viewHome;
+  const draw = { new: viewNew, attention: viewAttention, progress: () => viewList("progress"), done: () => viewList("done"), mac: viewMac, tools: viewTools, p: () => viewProject(arg) }[page] || viewHome;
   if (page === "new" && v.dataset.page === "new") return;
   const typing = document.activeElement && v.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName);
   if (typing && v.dataset.page === (page || "home")) { v.dataset.stale = "1"; return; }
@@ -315,9 +316,56 @@ function viewHome() {
     tile("new", "New Project", null, turnsLeft() ? "Describe an idea; the interviewer asks one question at a time." : "Needs interview rounds first; see your Mac below.", false),
     tile("attention", "Needs My Attention", need, need ? "Questions, readings or decisions waiting." : "Nothing waiting.", need > 0),
     tile("progress", "Projects in Progress", P().filter(inProgress).length, "Working, paused, or waiting for research."),
-    tile("done", "Completed Projects", P().filter(completed).length, "Delivered projects, and ones you stopped.")), macPanel());
+    tile("done", "Completed Projects", P().filter(completed).length, "Delivered projects, and ones you stopped.")), macPanel(), btn("My tools and AI usage", null, () => go("tools")));
 }
 
+/* ---------- read-only tools and usage ---------- */
+function viewTools() {
+  $("#title").textContent = "My tools and AI usage";
+  const box = el("div", "stack");
+  const api = window.NetworkToolMonitor;
+  const m = api ? api.normalize(S && S.tool_monitor) : {available:false,rows:[],message:"Tool monitor could not load."};
+  box.append(el("p", "small", "See which tools are ready and when their usage was last checked. This page never starts work, buys credits or changes permissions."));
+  const summary=el("div","next");
+  if (!m.available || !m.rows.length) {
+    summary.append(el("b",null,"What happens next"),el("p",null,m.message),el("p","small","The network needs a verified reading from the existing hub. No reading means unknown, not zero."));
+    box.append(summary,btn("Check again",null,load)); return box;
+  }
+  const c=api.counts(m.rows);
+  summary.append(el("b",null,"Tool readiness"),el("p",null,c.qualified+" qualified · "+c.needs+" to check · "+c.total+" recorded"));
+  box.append(summary,btn("Check again",null,load));
+  const previous=Array.from($("#view").querySelectorAll("details[data-tool-group]"));
+  const opened=new Set(previous.filter(x=>x.open).map(x=>x.dataset.toolGroup));
+  const groups=new Map();
+  for(const row of m.rows){if(!groups.has(row.group))groups.set(row.group,[]);groups.get(row.group).push(row);}
+  let firstGroup=true;
+  for(const [group,rows] of groups){
+    const wrap=el("details","stack"); wrap.dataset.toolGroup=group;
+    wrap.open=previous.length ? opened.has(group) : firstGroup;
+    firstGroup=false;
+    wrap.append(el("summary",null,group+" ("+rows.length+")"));
+    for(const t of rows){
+      const card=el("div","card stack");
+      card.append(el("h3",null,t.name),el("b",null,t.readiness));
+      if(t.best_use) card.append(el("p",null,t.best_use));
+      if(t.plan)card.append(el("p","small","Plan: "+t.plan));
+      if(t.plan_end)card.append(el("p","small","Plan end: "+new Date(t.plan_end).toLocaleDateString("en-GB")));
+      card.append(el("p","small", t.checked_at?"Checked "+new Date(t.checked_at).toLocaleString("en-GB")+" · "+t.source_kind.replaceAll("_"," ")+" · "+t.freshness:"Not checked yet"));
+      for(const metric of t.metrics){
+        const line=el("div","stack");
+        line.append(el("span","small",metric.label),el("b",null,api.metricText(metric)));
+        if(metric.checked_at)line.append(el("span","small","Read "+new Date(metric.checked_at).toLocaleString("en-GB")));
+        if(metric.reset_at)line.append(el("span","small","Window ends "+new Date(metric.reset_at).toLocaleString("en-GB")));
+        card.append(line);
+      }
+      if(t.next_action)card.append(el("p","small","Next: "+t.next_action));
+      if(t.check_url){const a=el("a","btn","Open account usage");a.href=t.check_url;a.target="_blank";a.rel="noopener noreferrer";card.append(a);}
+      wrap.append(card);
+    }
+    box.append(wrap);
+  }
+  return box;
+}
 /* ---------- your Mac and usage ---------- */
 function viewMac() {
   $("#title").textContent = "Your Mac and usage";
@@ -681,7 +729,7 @@ function renderAdvanced(p) {
 /* ---------- sign-in, shared with index.html and broker.html ---------- */
 function show(signedIn) { if (!signedIn) return wipe(""); active = true; $("#loginView").hidden = true; $("#appView").hidden = false; schedule(); load(); goLive(); }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && D) load(); });
-setInterval(() => { if (D && $("#view").dataset.page !== "new") $("#fresh").textContent = freshText(); }, 15000);
+setInterval(() => { if (D && $("#view").dataset.page === "tools") { const v=$("#view"), focus=Array.from(v.querySelectorAll("button, summary, a")).indexOf(document.activeElement); render(); if(focus>=0) { const f=v.querySelectorAll("button, summary, a")[focus]; if(f) f.focus({preventScroll:true}); } } else if (D && $("#view").dataset.page !== "new") $("#fresh").textContent = freshText(); }, 15000);
 $("#signout").onclick = () => authFail("Signed out. Nothing from the control room is left on this page.");
 if (DEMO) { $("#demoNote").hidden = false; show(true); }
 else if (!sb) { $("#appView").hidden = false; banner("The page couldn't finish loading. Check your connection and reload."); }
