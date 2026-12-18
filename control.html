@@ -105,6 +105,18 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 @media(max-width:520px){.owner-grid,.usage-grid{grid-template-columns:1fr}.owner-action,.usage-card{padding:14px}.wrap{padding-top:16px}.mac{grid-template-columns:1fr}.owner-head{flex-wrap:wrap}}
 @media(min-width:820px){.owner-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.owner-action{min-height:160px}}
 .decision-source-link{color:var(--accent);text-decoration:underline;overflow-wrap:anywhere;word-break:break-word}
+
+/* Three owner actions: a single tap, no scrolling on small phones. */
+.quick-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.quick-action{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;text-align:left;min-height:88px;width:100%;padding:13px 16px;background:var(--panel);border:1px solid var(--line);border-radius:14px;color:var(--ink);cursor:pointer;font:inherit}
+.quick-action strong{font:800 20px/1.15 var(--display)}
+.quick-action span.small{grid-column:1;line-height:1.25}
+.quick-action .arrow{grid-column:2;grid-row:1/span 2;font-size:22px;color:var(--accent)}
+.quick-action.hot{border-color:var(--wait);background:var(--wait-soft)}
+.quick-action:hover{border-color:var(--accent)}
+.quick-action:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.quick-secondary{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+@media(max-width:680px){.quick-actions{grid-template-columns:1fr;gap:8px}.quick-action{min-height:66px;padding:10px 14px}.quick-action strong{font-size:18px}.wrap{gap:12px}#appView{gap:10px}}
 </style>
 </head>
 <body>
@@ -385,26 +397,30 @@ function usageSection() {
     providerPanel("claude","Claude","https://claude.ai/settings/usage")),
     el("p","small","The page checks the hub every minute while open. Provider readings update only when the hub receives new evidence."));
 }
+function visibleJobs() { return JOBS === null ? null : JOBS.filter(j => j.synthetic !== true); }
 function viewHome() {
   $("#title").textContent = "Network Control Room";
-  const need = P().filter(needsMe).length + decisions().length + approvals().length + toCheck().length + (S && S.reading_needed && !P().some(p => situation(p) === "reading_needed") ? 1 : 0)
+  const needs = new Set([...approvals(),...toCheck()].map(j => j.uid || j));
+  const need = P().filter(needsMe).length + decisions().length + needs.size + (S && S.reading_needed && !P().some(p => situation(p) === "reading_needed") ? 1 : 0)
     + (!DEC && (D.other_questions_waiting || 0) > 0 ? 1 : 0);
-  const tile = (h,label,n,sub,hot) => {
-    const box=add(el("section","owner-action"+(hot?" hot":"")),el("h3",null,label),n==null?null:el("span","n",String(n)),el("p","small",sub),btn("Open",hot?"primary":null,()=>go(h)));
-    box.lastElementChild.setAttribute("aria-label","Open "+label); return box;
+  const action = (route,label,sub,hot) => {
+    const b=add(el("button","quick-action"+(hot?" hot":"")),el("strong",null,label),el("span","small",sub),el("span","arrow","→"));
+    b.type="button"; b.onclick=()=>go(route); b.children[2].setAttribute("aria-hidden","true"); return b;
   };
-  const [text, action] = recommended();
-  const m=mac();
-  const room=add(el("div","stack"),add(el("div","owner-head"),add(el("div","stack"),el("h2",null,"Your work, in one place"),el("p","small","See what needs you and how much AI usage is available.")),el("span","pill "+(m&&m.online?"good":"wait"),m&&m.online?"Mac available":"Mac unavailable")),
-    nextBox(text,action),usageSection(),add(el("div","owner-grid"),
-    tile("attention","Needs my attention",need,need?"Review decisions and job issues.":"Nothing waiting.",need>0),
-    tile("progress","Real discovery projects",P().filter(inProgress).length,"Projects being prepared or researched."),
-    tile("done","Stopped projects",P().filter(completed).length,"Real project history, not completed work."),
-    tile("learn","Temmy AI",null,"Learn from tested tools and useful resources.")),
-    add(el("div","owner-status"),btn("My tools and connections",null,()=>go("tools")),btn("Mac and interview controls",null,()=>go("mac"))));
-  if(D.synthetic_only) room.append(add(el("div","owner-empty"),el("b",null,"Real project intake is not enabled yet"),el("p","small","The interview system is still restricted to test data. Keep directing real work through your existing Network conversation.")));
+  const [text, nextAction] = recommended();
+  const m=mac(), jobs=visibleJobs();
+  const count=P().filter(inProgress).length;
+  const room=add(el("div","stack"),
+    add(el("nav","quick-actions"),
+      action("attention","Answer questions",need ? plural(need,"item")+" waiting for you" : DEC && JOBS ? "No items waiting here" : "Some readings unavailable",need>0),
+      action("progress","See work and progress",plural(count,"discovery project")+(jobs===null?" · job status unavailable":" · "+plural(jobs.length,"job record")),false),
+      action("tools","Check AI usage", "ChatGPT and Claude · tools",false)),
+    nextBox(text,nextAction),
+    add(el("div","owner-status"),el("span","pill "+(m&&m.online?"good":"wait"),m&&m.online?"Mac available":"Mac unavailable"),btn("Mac controls",null,()=>go("mac"))));
+  room.firstElementChild?.setAttribute("aria-label","Main actions");
+  if(D.synthetic_only) room.append(add(el("div","owner-empty"),el("b",null,"Real project intake is not enabled yet"),el("p","small","Use your existing Network conversation to start real work. The interview is still in test mode.")));
   else room.append(btn(realDiscoveryReady()?"Start a new project":"New project · rounds unavailable",realDiscoveryReady()?"primary":null,()=>go("new")));
-  room.append(add(el("div","owner-archive"),btn("Test archive ("+testProjects().length+")","link",()=>go("tests"))));
+  room.append(usageSection(),add(el("div","quick-secondary"),btn("Temmy AI",null,()=>go("learn")),btn("Stopped projects",null,()=>go("done")),btn("Test archive ("+testProjects().length+")","link",()=>go("tests"))));
   return room;
 }
 function viewTests() {
@@ -618,7 +634,7 @@ function decisionCard(d) {
     const ans = (ta && ta.value.trim()) || pick;
     if (!ans) { msg.textContent = "Choose an option" + (d.allow_text ? " or write an answer" : "") + " first."; return; }
     const r = await rpc("control_room_answer_decision", { p_code: d.code, p_answer: ans }).catch(e => { msg.textContent = "Not sent: " + e.message; return null; });
-    if (r) { toast("Sent. The agent that asked is told straight away."); await load(); }
+    if (r) { toast("Answer saved. The agent can pick it up when its work resumes."); await load(); }
   })), msg);
   return c;
 }
@@ -780,7 +796,7 @@ function stopBtn(p) {
 /* ---------- lists and detail ---------- */
 function counts(p) { const c = p.counts || {}; return (c.confirmed || 0) + " confirmed, " + (c.assumed || 0) + " assumed, " + (c.open || 0) + " open" + (c.suggested ? ", " + c.suggested + " to check" : ""); }
 function viewList(which) {
-  $("#title").textContent = which === "done" ? "Stopped projects" : "Real discovery projects";
+  $("#title").textContent = which === "done" ? "Stopped projects" : "Work and progress";
   const box = el("div", "stack");
   const row = p => { const b = el("button", "tile"); b.type = "button"; b.style.minHeight = "0"; b.onclick = () => go("p/" + p.uid);
     const pill = PILL[situation(p)] || ["", ""];
@@ -796,7 +812,15 @@ function viewList(which) {
     items.forEach(p => box.append(row(p)));
     if (!items.length) box.append(el("p", "empty", empty));
   });
-  if (which !== "done" && !P().some(inProgress)) box.append(el("p", "empty", "No real discovery projects here."), nextBox("Start one when you are ready.", realDiscoveryReady() ? ["Start a new project", () => go("new")] : null));
+  if(which !== "done") {
+    box.append(el("h2",null,"Recent broker jobs"),el("p","small","Hub job records only. Other ChatGPT or Claude tasks may be running outside this list."));
+    const jobs=visibleJobs();
+    if(jobs===null) box.append(el("p","empty","Job status unavailable. Refresh to check again."),btn("Refresh",null,load));
+    else if(!jobs.length) box.append(el("p","empty","No broker jobs returned. This does not mean the network is idle."));
+    else jobs.slice(0,15).forEach(j=>box.append(add(el("section","card"),el("h3",null,j.title||"Job"),el("p",null,(j.explain||{}).headline||"Status not explained"),(j.explain||{}).next?el("p","small",j.explain.next):null)));
+    if(approvals().length||toCheck().length) box.append(btn("Review jobs needing you","primary",()=>go("attention")));
+  }
+  if (which !== "done" && !P().some(inProgress)) box.append(el("p", "empty", "No real discovery projects here."), nextBox(realDiscoveryReady()?"Start one when you are ready.":"Real project intake is not available yet. Use your Network conversation for real tasks.", realDiscoveryReady() ? ["Start a new project", () => go("new")] : null));
   return box;
 }
 function viewProject(uid) {
