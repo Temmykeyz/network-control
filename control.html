@@ -104,6 +104,7 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 .owner-learn ol{margin:0;padding-left:22px;display:grid;gap:8px}
 @media(max-width:520px){.owner-grid,.usage-grid{grid-template-columns:1fr}.owner-action,.usage-card{padding:14px}.wrap{padding-top:16px}.mac{grid-template-columns:1fr}.owner-head{flex-wrap:wrap}}
 @media(min-width:820px){.owner-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.owner-action{min-height:160px}}
+.decision-source-link{color:var(--accent);text-decoration:underline;overflow-wrap:anywhere;word-break:break-word}
 </style>
 </head>
 <body>
@@ -568,16 +569,47 @@ function readingCard() {
     el("p", "small", "Open ChatGPT's usage page (the Codex usage section) and type the percentage it shows. This stops rounds before your plan runs out."),
     lab, inp, lc, add(el("div", "row"), save), msg);
 }
+function evidenceURL(s) {
+  if (typeof s !== "string" || s.length > 4096 || !/^https:\/\//i.test(s) || /[\x00-\x20\x7f\\]/.test(s)) return null;
+  try {
+    const u = new URL(s), h = u.hostname.toLowerCase();
+    if (u.protocol !== "https:" || u.username || u.password || !h.includes(".") ||
+        /^(?:localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(h) ||
+        /^\d+\.\d+\.\d+\.\d+$/.test(h) || /\.(?:local|localhost|internal|test)$/.test(h)) return null;
+    return u.href;
+  } catch (_) { return null; }
+}
+function evidenceLink(title,url) {
+  const href=evidenceURL(url);
+  if (!href) return null;
+  const a=el("a","decision-source-link",title); a.href=href; a.target="_blank";
+  a.rel="noopener noreferrer"; a.referrerPolicy="no-referrer";
+  return a;
+}
+function evidenceText(s) {
+  const p=el("span");
+  if (typeof s !== "string") return p;
+  const re=/https:\/\/[^\s<>"']+/gi; let from=0;
+  for (const m of s.matchAll(re)) {
+    const raw=m[0], url=raw.replace(/[.,;!?\)\]]+$/,"");
+    const a=evidenceLink(url,url);
+    if (!a) continue;
+    p.append(document.createTextNode(s.slice(from,m.index)),a,document.createTextNode(raw.slice(url.length)));
+    from=m.index+raw.length;
+  }
+  p.append(document.createTextNode(s.slice(from))); return p;
+}
+
 function decisionCard(d) {
   const c = el("section", "card");
   let pick = null;
   c.append(add(el("div", "row"), el("h3", null, d.question), el("span", "pill", d.project || "Decision")));
-  if (d.why) c.append(el("p", "small", "Why it matters: " + d.why));
+  if (d.why) c.append(add(el("p","small"),document.createTextNode("Why it matters: "),evidenceText(d.why)));
   const choice = el("div", "choice");
   (d.options || []).forEach(o => { const label = typeof o === "string" ? o : o.label;
     const b = add(btn(""), add(el("span", "stack"), el("b", null, label), o.detail ? el("span", "small", o.detail) : null));
     b.onclick = () => { pick = label; choice.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); };
-    choice.append(b); });
+    choice.append(b); if (typeof o === "object" && o.detail && /https:\/\//i.test(o.detail)) choice.append(add(el("p","small"),evidenceText(o.detail))); });
   c.append(choice);
   let ta = null;
   if (d.allow_text) { ta = el("textarea"); ta.maxLength = 600; ta.placeholder = "Or write your own answer"; ta.setAttribute("aria-label", "Your own answer to: " + d.question); c.append(ta); }
@@ -683,7 +715,7 @@ function turnCard(p) {
     if (f.i === 0) { const nb = notesBlock(p, pl); if (nb) c.append(add(el("details"), el("summary", null, "Before the questions: what the interviewer noticed"), nb)); }
     c.append(add(el("div", "row"), dots, el("span", "small", "Question " + (f.i + 1) + " of " + qs.length + (q.consequence === "high" ? " · important" : ""))));
     const h = el("p", "qtitle", q.question); h.id = "qt-" + q.id; c.append(h);
-    c.append(add(el("p", "why"), el("b", null, "Why it matters: "), document.createTextNode(q.why)));
+    c.append(add(el("p", "why"), el("b", null, "Why it matters: "), evidenceText(q.why)));
     c.append(add(el("details"), el("summary", null, "What could go wrong"), add(el("div", "stack small"),
       el("p", null, "If this is wrong: " + q.risk_if_wrong), el("p", null, "It checks the assumption: " + q.tests_assumption))));
     const note = el("p", "saved", savedText(d)); note.setAttribute("aria-live", "polite");
